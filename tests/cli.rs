@@ -359,6 +359,44 @@ goto(maybe());
 }
 
 #[test]
+fn links_follow_getters_switches_and_null() {
+    let component = "\
+<script lang=\"ts\">
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
+let { kind, some = resolve('/a'), none = resolve('/a') }: { kind: string; some?: ResolvedPathname; none: ResolvedPathname | null } = $props();
+const links = { get href() { return resolve('/a'); } };
+function all() { switch (kind) { case 'a': case 'b': return resolve('/a'); default: return resolve('/b'); } }
+function few() { switch (kind) { case 'a': break; default: return resolve('/b'); } }
+let empty = $state<ResolvedPathname>();
+goto(some);
+goto(links.href);
+goto(all());
+goto(none);
+goto(few());
+goto(empty);
+</script>
+";
+    assert_eq!(unresolved_links("links-edge", component), [13, 14, 15]);
+}
+
+#[test]
+fn long_chains_of_branches_are_fast() {
+    let mut script = String::from("let { c }: { c: boolean } = $props();\n");
+    script += "const a0 = resolve('/a');\nfunction f0() { return a0; }\n";
+    for i in 1..60 {
+        let last = i - 1;
+        script += &format!("const a{i} = c ? a{last} : a{last};\n");
+        script += &format!("function f{i}() {{ if (c) return f{last}(); return f{last}(); }}\n");
+    }
+    let component = format!(
+        "<script lang=\"ts\">\nimport {{ resolve }} from '$app/paths';\n{script}let both = $derived(c ? a59 : f59());\n</script>\n<a href={{both}}>x</a>\n"
+    );
+    assert!(unresolved_links("links-chain", &component).is_empty());
+}
+
+#[test]
 fn stores_returned_by_functions_are_stores() {
     let source = "<script lang=\"ts\">\nimport { makeCount } from './stores';\nconst count = makeCount();\n</script>\n{count}\n";
     let stores = "import { writable } from 'svelte/store';\nexport function makeCount() {\n\treturn writable(0);\n}\n";

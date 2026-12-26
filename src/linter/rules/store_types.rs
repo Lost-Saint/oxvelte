@@ -11,10 +11,11 @@ use crate::linter::component_program::ComponentProgram;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionExpression, AssignmentTarget, BindingPattern,
-    CallExpression, ChainElement, ChainExpression, Declaration, ExportSpecifier, Expression,
-    FormalParameters, Function, FunctionBody, IdentifierReference, MemberExpression,
-    ObjectPropertyKind, ReturnStatement, Statement, StringLiteral, TSImportTypeQualifier,
-    TSLiteral, TSSignature, TSType, TSTypeAnnotation, TSTypeName, VariableDeclarator,
+    BreakStatement, CallExpression, ChainElement, ChainExpression, Declaration, ExportSpecifier,
+    Expression, FormalParameters, Function, FunctionBody, IdentifierReference, MemberExpression,
+    ObjectMethodKind, ObjectPropertyKind, ReturnStatement, Statement, StringLiteral,
+    TSImportTypeQualifier, TSLiteral, TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation,
+    TSTypeName, VariableDeclarator,
 };
 use oxc::ast::AstKind;
 use oxc::ast_visit::Visit;
@@ -23,8 +24,10 @@ use oxc::semantic::{NodeId, Semantic, SymbolId};
 use oxc::span::{GetSpan, SourceType, Span};
 use oxc::syntax::operator::{BinaryOperator, LogicalOperator};
 use oxc::syntax::scope::ScopeFlags;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
+use std::mem::{discriminant, Discriminant};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -37,14 +40,15 @@ pub(super) enum Type {
     Unknown,
     /// `any` or `unknown` in the code, which also swallow the rest of a union.
     Any,
-    /// `null` or `undefined`.
-    Nullish,
+    Null,
+    Undefined,
     Store,
     /// `ResolvedPathname` from `$app/types`, which `resolve()` returns.
     ResolvedPathname,
     Function(Rc<FunctionType>),
     Object(Rc<Vec<(String, Type)>>),
     Array(Rc<Type>),
+    /// Built with [`Type::union`], which keeps it flat.
     Union(Rc<Vec<Type>>),
     Intersection(Rc<Vec<Type>>),
     /// `import * as module`.
@@ -54,16 +58,15 @@ pub(super) enum Type {
 #[derive(Debug)]
 pub(super) struct FunctionType {
     params: Vec<Type>,
-    /// How many arguments a call needs, and how many it may have.
-    required: usize,
-    allowed: usize,
+    /// How many arguments a call may have.
+    arity: RangeInclusive<usize>,
     returns: Type,
 }
 
 impl FunctionType {
     /// `arguments` is `None` when a spread hides how many there are.
     fn accepts(&self, arguments: Option<usize>) -> bool {
-        arguments.is_none_or(|count| (self.required..=self.allowed).contains(&count))
+        arguments.is_none_or(|count| self.arity.contains(&count))
     }
 }
 
@@ -78,14 +81,45 @@ impl Type {
     fn any_function(returns: Type) -> Self {
         Self::Function(Rc::new(FunctionType {
             params: Vec::new(),
-            required: 0,
-            allowed: usize::MAX,
+            arity: 0..=usize::MAX,
             returns,
         }))
     }
 
+    /// One of these types. Nested unions are flattened and repeated types dropped, or
+    /// a chain of `const b = test ? a : a` would double the work at each step.
     fn union(types: Vec<Type>) -> Self {
-        Self::Union(Rc::new(types))
+        let mut distinct = Vec::with_capacity(types.len());
+        for ty in types {
+            match ty {
+                Self::Union(members) => distinct.extend(members.iter().cloned()),
+                ty => distinct.push(ty),
+            }
+        }
+        let mut seen = FxHashSet::default();
+        distinct.retain(|ty| seen.insert(ty.identity()));
+        match distinct.len() {
+            1 => distinct.swap_remove(0),
+            _ => Self::Union(Rc::new(distinct)),
+        }
+    }
+
+    /// Equal for clones of the same type. Types that only look alike may differ.
+    fn identity(&self) -> (Discriminant<Self>, usize) {
+        let address = match self {
+            Self::Unknown
+            | Self::Any
+            | Self::Null
+            | Self::Undefined
+            | Self::Store
+            | Self::ResolvedPathname => 0,
+            Self::Function(function) => Rc::as_ptr(function).addr(),
+            Self::Object(members) => Rc::as_ptr(members).addr(),
+            Self::Array(element) => Rc::as_ptr(element).addr(),
+            Self::Union(types) | Self::Intersection(types) => Rc::as_ptr(types).addr(),
+            Self::Module(module) => Rc::as_ptr(module).addr(),
+        };
+        (discriminant(self), address)
     }
 
     /// Whether this is a store. `consistent` needs every type of a union to be one.
@@ -111,12 +145,21 @@ impl Type {
     pub(super) fn is_resolved_pathname(&self, allow_nullish: bool) -> bool {
         match self {
             Self::ResolvedPathname => true,
-            Self::Nullish => allow_nullish,
+            Self::Null | Self::Undefined => allow_nullish,
             Self::Union(types) => {
                 !types.is_empty() && types.iter().all(|t| t.is_resolved_pathname(allow_nullish))
             }
             _ => false,
         }
+    }
+
+    /// Whether this is a `ResolvedPathname` once `null` and `undefined` are ruled out.
+    fn is_nullable_pathname(&self) -> bool {
+        self.clone().without_nullish().is_resolved_pathname(false)
+    }
+
+    fn is_nullish(&self) -> bool {
+        matches!(self, Self::Null | Self::Undefined)
     }
 
     fn is_any(&self) -> bool {
@@ -145,23 +188,23 @@ impl Type {
 
     fn may_be_nullish(&self) -> bool {
         match self {
-            Self::Unknown | Self::Any | Self::Nullish => true,
+            Self::Unknown | Self::Any | Self::Null | Self::Undefined => true,
             Self::Union(types) => types.iter().any(Type::may_be_nullish),
             _ => false,
         }
     }
 
     fn without_nullish(self) -> Self {
+        self.without(Self::is_nullish)
+    }
+
+    fn without(self, is_dropped: impl Fn(&Self) -> bool) -> Self {
         match self {
-            Self::Nullish => Self::union(Vec::new()),
-            Self::Union(types) => Self::union(
-                types
-                    .iter()
-                    .filter(|t| !matches!(t, Self::Nullish))
-                    .map(|t| t.clone().without_nullish())
-                    .collect(),
-            ),
-            other => other,
+            Self::Union(types) => {
+                Self::union(types.iter().filter(|t| !is_dropped(t)).cloned().collect())
+            }
+            ty if is_dropped(&ty) => Self::union(Vec::new()),
+            ty => ty,
         }
     }
 
@@ -181,7 +224,7 @@ impl Type {
             Self::Union(types) => Self::union(
                 types
                     .iter()
-                    .filter(|t| !matches!(t, Self::Nullish))
+                    .filter(|t| !t.is_nullish())
                     .map(|t| t.call(arguments))
                     .collect(),
             ),
@@ -259,7 +302,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
         }
         match expression {
             Expression::Identifier(id) => self.identifier(id),
-            Expression::NullLiteral(_) => Type::Nullish,
+            Expression::NullLiteral(_) => Type::Null,
             Expression::ParenthesizedExpression(inner) => self.expression(&inner.expression),
             Expression::TSAsExpression(cast) => self.ts_type(&cast.type_annotation),
             Expression::TSTypeAssertion(cast) => self.ts_type(&cast.type_annotation),
@@ -279,7 +322,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                     },
                 };
                 if self.may_short_circuit(chain) {
-                    Type::union(vec![value, Type::Nullish])
+                    Type::union(vec![value, Type::Undefined])
                 } else {
                     value
                 }
@@ -299,30 +342,38 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
             Expression::ArrowFunctionExpression(arrow) => {
                 self.signature(&arrow.params, arrow.return_type.as_deref(), || {
                     if arrow.r#async {
-                        return Type::Unknown;
-                    }
-                    match (arrow.get_expression(), arrow.get_function_body()) {
-                        // `() => value`
-                        (Some(value), _) => self.expression(value),
-                        (None, Some(body)) => self.returned(body),
-                        (None, None) => Type::Unknown,
+                        Type::Unknown
+                    } else if let Some(value) = arrow.get_expression() {
+                        self.expression(value)
+                    } else {
+                        arrow
+                            .get_function_body()
+                            .map_or(Type::Unknown, |body| self.returned(body))
                     }
                 })
             }
             Expression::FunctionExpression(function) => self.function(function),
             Expression::ObjectExpression(object) => {
                 let mut members = Vec::new();
-                let mut has_spread = false;
+                let mut is_open = false;
                 for property in &object.properties {
                     let (key, value) = match property {
                         ObjectPropertyKind::ObjectProperty(property) => {
                             (&property.key, self.expression(&property.value))
                         }
-                        ObjectPropertyKind::MethodProperty(method) => {
-                            (&method.key, self.function(&method.value))
+                        ObjectPropertyKind::MethodProperty(method)
+                            if method.kind != ObjectMethodKind::Set =>
+                        {
+                            let function = self.function(&method.value);
+                            let value = match method.kind {
+                                ObjectMethodKind::Get => function.call(Some(0)),
+                                _ => function,
+                            };
+                            (&method.key, value)
                         }
-                        ObjectPropertyKind::SpreadProperty(_) => {
-                            has_spread = true;
+                        ObjectPropertyKind::MethodProperty(_)
+                        | ObjectPropertyKind::SpreadProperty(_) => {
+                            is_open = true;
                             continue;
                         }
                     };
@@ -330,7 +381,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                         members.push((name.display().to_string(), value));
                     }
                 }
-                object_type(members, has_spread)
+                object_type(members, is_open)
             }
             Expression::ArrayExpression(array) => {
                 let elements = array
@@ -342,7 +393,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                         }
                         element => element
                             .as_expression()
-                            .map_or(Type::Nullish, |element| self.expression(element)),
+                            .map_or(Type::Undefined, |element| self.expression(element)),
                     })
                     .collect();
                 Type::Array(Rc::new(Type::union(elements)))
@@ -402,20 +453,24 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
         if !self.is_global(rune) {
             return None;
         }
-        let argument = call.arguments.first().and_then(Argument::as_expression);
-        let value = match (rune.name.as_str(), method) {
-            ("$state", None | Some("raw")) | ("$derived", None) => {
-                argument.map_or(Type::Nullish, |value| self.expression(value))
-            }
-            ("$derived", Some("by")) => self.expression(argument?).call(Some(0)),
+        let takes_function = match (rune.name.as_str(), method) {
+            ("$state", None | Some("raw")) | ("$derived", None) => false,
+            ("$derived", Some("by")) => true,
             _ => return None,
         };
-        // `$state<T>(value)`
-        let declared = call.type_arguments.as_ref().and_then(|t| t.params.first());
-        Some(match (declared, argument) {
-            (Some(declared), Some(_)) => self.ts_type(declared),
-            (Some(declared), None) => Type::union(vec![self.ts_type(declared), Type::Nullish]),
-            (None, _) => value,
+        let argument = call.arguments.first().and_then(Argument::as_expression);
+        // `$state<T>(value)`, where leaving out the value adds `undefined`.
+        if let Some(declared) = call.type_arguments.as_ref().and_then(|t| t.params.first()) {
+            let declared = self.ts_type(declared);
+            return Some(match argument {
+                Some(_) => declared,
+                None => Type::union(vec![declared, Type::Undefined]),
+            });
+        }
+        Some(match argument {
+            Some(function) if takes_function => self.expression(function).call(Some(0)),
+            Some(value) => self.expression(value),
+            None => Type::Undefined,
         })
     }
 
@@ -470,7 +525,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
             Type::Union(types) => Type::union(
                 types
                     .iter()
-                    .filter(|t| !matches!(t, Type::Nullish) && !t.lacks(name))
+                    .filter(|t| !t.is_nullish() && !t.lacks(name))
                     .map(|t| self.property(t, name))
                     .collect(),
             ),
@@ -489,7 +544,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
         };
         let Some(symbol) = reference.symbol_id() else {
             return match id.name.as_str() {
-                "undefined" => Type::Nullish,
+                "undefined" => Type::Undefined,
                 _ => Type::Unknown,
             };
         };
@@ -584,7 +639,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                     self.each_item(symbol)
                 };
                 let whole = if param.optional {
-                    Type::union(vec![whole, Type::Nullish])
+                    Type::union(vec![whole, Type::Undefined])
                 } else {
                     whole
                 };
@@ -635,8 +690,8 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
         }
         match declarator.init.as_ref().map(|init| self.expression(init)) {
             // `let store = null` takes its type from later assignments.
-            None | Some(Type::Nullish) => Type::Unknown,
-            Some(init) => init,
+            Some(init) if !init.is_nullish() => init,
+            _ => Type::Unknown,
         }
     }
 
@@ -659,9 +714,10 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                 .filter_map(|element| element.as_binding_pattern())
                 .find_map(|element| self.pattern(element, whole.element(), name_span)),
             BindingPattern::AssignmentPattern(pattern) => {
-                let given = whole.without_nullish();
-                // The default must fit the declared type.
-                let value = if given.is_resolved_pathname(false) {
+                // A default replaces `undefined`, but not `null`.
+                let given = whole.without(|t| matches!(t, Type::Undefined));
+                // It must fit the declared type, even when we can't tell.
+                let value = if given.is_nullable_pathname() {
                     given
                 } else {
                     Type::union(vec![given, self.expression(&pattern.right)])
@@ -735,9 +791,10 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
             .iter()
             .rposition(|param| !param.optional && param.initializer.is_none())
             .map_or(0, |last| last + 1);
-        let allowed = match params.rest {
-            Some(_) => usize::MAX,
-            None => params.items.len(),
+        let most = if params.rest.is_some() {
+            usize::MAX
+        } else {
+            params.items.len()
         };
         Type::Function(Rc::new(FunctionType {
             params: params
@@ -748,13 +805,21 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                     None => Type::Unknown,
                 })
                 .collect(),
-            required,
-            allowed,
+            arity: required..=most,
             returns: match return_type {
                 Some(annotation) => self.ts_type(&annotation.type_annotation),
                 None => returned(),
             },
         }))
+    }
+
+    /// Like [`Self::signature`], for functions without a body.
+    fn declared_signature(
+        &self,
+        params: &FormalParameters<'_>,
+        return_type: Option<&TSTypeAnnotation<'_>>,
+    ) -> Type {
+        self.signature(params, return_type, || Type::Unknown)
     }
 
     /// The type of everything a function body returns.
@@ -765,7 +830,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
         };
         returns.visit_function_body(body);
         if !always_exits(&body.statements) {
-            returns.branches.push(Branch::Value(Type::Nullish));
+            returns.branches.push(Branch::Value(Type::Undefined));
         }
         join(returns.branches)
     }
@@ -773,7 +838,8 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
     fn ts_type(&self, ty: &TSType<'_>) -> Type {
         match ty {
             TSType::TSAnyKeyword(_) | TSType::TSUnknownKeyword(_) => Type::Any,
-            TSType::TSNullKeyword(_) | TSType::TSUndefinedKeyword(_) => Type::Nullish,
+            TSType::TSNullKeyword(_) => Type::Null,
+            TSType::TSUndefinedKeyword(_) => Type::Undefined,
             TSType::TSParenthesizedType(inner) => self.ts_type(&inner.type_annotation),
             TSType::TSTypeOperatorType(inner) => self.ts_type(&inner.type_annotation),
             TSType::TSUnionType(union) => {
@@ -784,9 +850,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
             )),
             TSType::TSArrayType(array) => Type::Array(Rc::new(self.ts_type(&array.element_type))),
             TSType::TSFunctionType(function) => {
-                self.signature(&function.params, Some(&function.return_type), || {
-                    Type::Unknown
-                })
+                self.declared_signature(&function.params, Some(&function.return_type))
             }
             TSType::TSTypeLiteral(literal) => self.signatures(&literal.members),
             // `import('module').Name`
@@ -860,7 +924,7 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
     fn signatures(&self, signatures: &[TSSignature<'_>]) -> Type {
         let mut members = Vec::new();
         let mut call = None;
-        let mut has_index = false;
+        let mut is_open = false;
         for signature in signatures {
             let (key, optional, member) = match signature {
                 TSSignature::TSPropertySignature(property) => {
@@ -872,18 +936,24 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                         });
                     (&property.key, property.optional, member)
                 }
-                TSSignature::TSMethodSignature(method) => {
-                    let return_type = method.return_type.as_deref();
-                    let member = self.signature(&method.params, return_type, || Type::Unknown);
+                TSSignature::TSMethodSignature(method)
+                    if method.kind != TSMethodSignatureKind::Set =>
+                {
+                    let function =
+                        self.declared_signature(&method.params, method.return_type.as_deref());
+                    let member = match method.kind {
+                        TSMethodSignatureKind::Get => function.call(Some(0)),
+                        _ => function,
+                    };
                     (&method.key, method.optional, member)
                 }
                 TSSignature::TSCallSignatureDeclaration(signature) => {
                     let return_type = signature.return_type.as_deref();
-                    call = Some(self.signature(&signature.params, return_type, || Type::Unknown));
+                    call = Some(self.declared_signature(&signature.params, return_type));
                     continue;
                 }
-                TSSignature::TSIndexSignature(_) => {
-                    has_index = true;
+                TSSignature::TSMethodSignature(_) | TSSignature::TSIndexSignature(_) => {
+                    is_open = true;
                     continue;
                 }
                 _ => continue,
@@ -892,13 +962,13 @@ impl<'c, 'a> TypeResolver<'c, 'a> {
                 continue;
             };
             let member = if optional {
-                Type::union(vec![member, Type::Nullish])
+                Type::union(vec![member, Type::Undefined])
             } else {
                 member
             };
             members.push((name.display().to_string(), member));
         }
-        let object = object_type(members, has_index);
+        let object = object_type(members, is_open);
         match call {
             Some(call) => Type::Intersection(Rc::new(vec![object, call])),
             None => object,
@@ -1048,26 +1118,19 @@ enum Branch {
 /// `ResolvedPathname`, which covers it. Other literals are only covered when such a
 /// route exists, which we don't know.
 fn join(branches: Vec<Branch>) -> Type {
-    let count = branches.len();
-    let mut types: Vec<_> = branches
-        .into_iter()
-        .filter_map(|branch| match branch {
-            Branch::Value(value) => Some(value),
-            Branch::RootPath => None,
-        })
-        .collect();
-    let has_root_path = types.len() < count;
-    if has_root_path
-        && !Type::union(types.clone())
-            .without_nullish()
-            .is_resolved_pathname(false)
-    {
-        types.push(Type::Unknown);
+    let mut has_root_path = false;
+    let mut values = Vec::with_capacity(branches.len());
+    for branch in branches {
+        match branch {
+            Branch::Value(value) => values.push(value),
+            Branch::RootPath => has_root_path = true,
+        }
     }
-    match types.len() {
-        1 => types.remove(0),
-        _ => Type::union(types),
+    let joined = Type::union(values);
+    if has_root_path && !joined.is_nullable_pathname() {
+        return Type::union(vec![joined, Type::Unknown]);
     }
+    joined
 }
 
 /// Collects what a function returns, not what functions inside it return.
@@ -1080,7 +1143,7 @@ impl<'b> Visit<'b> for Returns<'_, '_, '_> {
     fn visit_return_statement(&mut self, statement: &ReturnStatement<'b>) {
         self.branches.push(match &statement.argument {
             Some(value) => self.types.branch(value),
-            None => Branch::Value(Type::Nullish),
+            None => Branch::Value(Type::Undefined),
         });
     }
 
@@ -1099,18 +1162,42 @@ fn always_exits(statements: &[Statement<'_>]) -> bool {
                 && always_exits(std::slice::from_ref(alternate))
         }),
         Statement::TryStatement(attempt) => {
-            attempt
+            let finalizer_exits = attempt
                 .finalizer
                 .as_ref()
-                .is_some_and(|finalizer| always_exits(&finalizer.body))
-                || always_exits(&attempt.block.body)
-                    && attempt
-                        .handler
-                        .as_ref()
-                        .is_none_or(|handler| always_exits(&handler.body.body))
+                .is_some_and(|finalizer| always_exits(&finalizer.body));
+            let handler_exits = attempt
+                .handler
+                .as_ref()
+                .is_none_or(|handler| always_exits(&handler.body.body));
+            finalizer_exits || (handler_exits && always_exits(&attempt.block.body))
+        }
+        // Cases fall through to the last one, unless something breaks out.
+        Statement::SwitchStatement(switch) => {
+            let mut breaks = HasBreak(false);
+            breaks.visit_switch_statement(switch);
+            !breaks.0
+                && switch.cases.iter().any(|case| case.test.is_none())
+                && switch
+                    .cases
+                    .last()
+                    .is_some_and(|case| always_exits(&case.consequent))
         }
         _ => false,
     })
+}
+
+/// Finds a `break`, also one that only leaves a loop.
+struct HasBreak(bool);
+
+impl<'b> Visit<'b> for HasBreak {
+    fn visit_break_statement(&mut self, _: &BreakStatement<'b>) {
+        self.0 = true;
+    }
+
+    fn visit_function(&mut self, _: &Function<'b>, _: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'b>) {}
 }
 
 /// How many arguments a call has. `None` when a spread hides that.
@@ -1211,29 +1298,102 @@ fn package_import(source: &str, importer: &Path) -> Option<PathBuf> {
     let importer = std::path::absolute(importer).ok()?;
     let root = ancestors_with(&importer, "package.json").next()?;
     let manifest = read_json(&root.join("package.json"))?;
-    let imports = manifest["imports"].as_object()?;
-    let (target, rest) = match imports.get(source) {
-        Some(target) => (target, ""),
-        // `"#lib/*": "./src/lib/*"`, where the longest match wins.
-        None => imports
-            .iter()
-            .filter_map(|(pattern, target)| {
-                let (start, end) = pattern.split_once('*')?;
-                let rest = source.strip_prefix(start)?.strip_suffix(end)?;
-                Some((start.len(), target, rest))
-            })
-            .max_by_key(|(matched, ..)| *matched)
-            .map(|(_, target, rest)| (target, rest))?,
-    };
-    let target = import_target(target)?;
-    Some(root.join(target.trim_start_matches("./").replace('*', rest)))
+    let path = import_path(manifest["imports"].as_object()?, source)?;
+    Some(root.join(path))
 }
 
-/// A target is a path, or an object of paths by condition.
+/// Look up `source` like Node does: an exact match first, then the most specific
+/// pattern, like `"#lib/*": "./src/lib/*"`.
+/// <https://nodejs.org/api/esm.html#resolution-algorithm-specification>
+fn import_path(
+    imports: &serde_json::Map<String, serde_json::Value>,
+    source: &str,
+) -> Option<String> {
+    if let Some(target) = imports.get(source) {
+        return import_target(target).map(str::to_string);
+    }
+    let (_, target, matched) = imports
+        .iter()
+        .filter_map(|(pattern, target)| {
+            let (start, end) = pattern.split_once('*')?;
+            let matched = source.strip_prefix(start)?.strip_suffix(end)?;
+            (!matched.is_empty()).then_some(((start.len(), pattern.len()), target, matched))
+        })
+        .max_by_key(|(specificity, ..)| *specificity)?;
+    Some(import_target(target)?.replace('*', matched))
+}
+
+/// Conditions that lead to source code or types, best first. We don't follow the order
+/// in `package.json`, because `serde_json` sorts keys.
+const IMPORT_CONDITIONS: [&str; 4] = ["types", "svelte", "import", "default"];
+
+/// The path in a target, relative to the package. A target is a path, a list of
+/// targets, or an object of targets by condition. Other packages lead nowhere.
 fn import_target(target: &serde_json::Value) -> Option<&str> {
     match target {
-        serde_json::Value::String(path) => path.starts_with("./").then_some(path),
-        serde_json::Value::Object(conditions) => conditions.values().find_map(import_target),
+        serde_json::Value::String(path) => path.strip_prefix("./"),
+        serde_json::Value::Array(targets) => targets.iter().find_map(import_target),
+        serde_json::Value::Object(targets) => IMPORT_CONDITIONS
+            .iter()
+            .filter_map(|condition| targets.get(*condition))
+            .find_map(import_target),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn path(imports: &serde_json::Value, source: &str) -> Option<String> {
+        import_path(imports.as_object().unwrap(), source)
+    }
+
+    #[test]
+    fn imports_use_the_most_specific_pattern() {
+        let imports = json!({
+            "#lib": "./src/lib/index.js",
+            "#lib/*": "./src/lib/*",
+            "#lib/*.js": "./src/js/*.ts",
+            "#lib/server/*": "./src/server/*/*.js",
+            "#lib/private/*": null,
+        });
+        let expected = [
+            ("#lib", Some("src/lib/index.js")),
+            ("#lib/a/b", Some("src/lib/a/b")),
+            ("#lib/a.js", Some("src/js/a.ts")),
+            ("#lib/server/db", Some("src/server/db/db.js")),
+            ("#lib/private/key", None),
+            ("#lib/", None),
+            ("#other", None),
+        ];
+        for (source, target) in expected {
+            assert_eq!(path(&imports, source).as_deref(), target, "{source}");
+        }
+    }
+
+    #[test]
+    fn import_targets_may_be_lists_and_conditions() {
+        let imports = json!({
+            "#a": { "browser": "./b.js", "default": "./d.js", "types": "./t.d.ts" },
+            "#b": { "import": { "default": "./nested.js" } },
+            "#c": ["some-package", "./fallback.js"],
+            "#d": "some-package",
+        });
+        assert_eq!(path(&imports, "#a").as_deref(), Some("t.d.ts"));
+        assert_eq!(path(&imports, "#b").as_deref(), Some("nested.js"));
+        assert_eq!(path(&imports, "#c").as_deref(), Some("fallback.js"));
+        assert_eq!(path(&imports, "#d"), None);
+    }
+
+    #[test]
+    fn unions_stay_flat_and_distinct() {
+        let mut ty = Type::union(vec![Type::Store, Type::Null]);
+        for _ in 0..100 {
+            ty = Type::union(vec![ty.clone(), ty]);
+        }
+        assert!(matches!(&ty, Type::Union(types) if types.len() == 2));
+        assert!(matches!(ty.without_nullish(), Type::Store));
     }
 }
