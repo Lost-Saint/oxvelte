@@ -407,3 +407,10 @@ fn stores_returned_by_functions_are_stores() {
     let found = rules(&project.lint(&["--json"]));
     assert_eq!(found, ["svelte/require-store-reactive-access"]);
 }
+
+#[test]
+fn nested_script_and_style_tags_are_allowed() {
+    let source =
+        "{#if a}\n<script src=\"/ads.js\"></script>\n<style>p { color: red }</style>\n{/if}\n";
+    assert!(lint_with("nested-tags", "svelte/system", source).is_empty());
+}
