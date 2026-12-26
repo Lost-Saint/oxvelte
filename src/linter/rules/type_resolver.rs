@@ -1,10 +1,11 @@
 //! Resolves TypeScript types from their declarations, without a type checker.
 //!
 //! Covers types declared in the component's scripts and in files they import
-//! through a relative path. Anything else (packages, path aliases, `typeof`,
-//! conditional types, …) is [`Shape::Unknown`], and rules must not report
-//! because of an unknown type.
+//! through a relative, `$lib` or `#` path. Anything else (packages, other path
+//! aliases, `typeof`, conditional types, …) is [`Shape::Unknown`], and rules must
+//! not report because of an unknown type.
 
+use super::store_types::local_import;
 use crate::linter::LintContext;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
@@ -1250,12 +1251,9 @@ fn is_relative(source: &str) -> bool {
     source.starts_with("./") || source.starts_with("../")
 }
 
-/// The file a relative import points to, following TypeScript's extension rules.
+/// The file a local import points to, following TypeScript's extension rules.
 fn resolve_import(from: &Path, source: &str) -> Option<PathBuf> {
-    if !is_relative(source) {
-        return None;
-    }
-    let target = from.parent()?.join(source).to_string_lossy().into_owned();
+    let target = local_import(source, from)?.to_string_lossy().into_owned();
     let stem = target.strip_suffix(".js").unwrap_or(&target);
     if target.ends_with(".ts") {
         return Some(PathBuf::from(target)).filter(|path| path.is_file());

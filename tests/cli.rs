@@ -11,7 +11,9 @@ impl Project {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (file, text) in files {
-            std::fs::write(dir.join(file), text).unwrap();
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         Self(dir)
     }
@@ -413,4 +415,36 @@ fn nested_script_and_style_tags_are_allowed() {
     let source =
         "{#if a}\n<script src=\"/ads.js\"></script>\n<style>p { color: red }</style>\n{/if}\n";
     assert!(lint_with("nested-tags", "svelte/system", source).is_empty());
+}
+
+#[test]
+fn prop_types_are_followed_through_local_aliases() {
+    let types = "import type { HTMLAttributes } from 'svelte/elements';\nexport interface Props extends HTMLAttributes<HTMLElement> { close: () => void; unused: string }\n";
+    for source in ["$lib/types", "$lib/types.js", "#lib/types"] {
+        let component = format!(
+            "<script lang=\"ts\">\nimport type {{ Props }} from '{source}';\nlet {{ close }}: Props = $props();\n</script>\n<p>{{close}}</p>\n"
+        );
+        let project = Project::new(
+            "prop-alias",
+            &[
+                (
+                    "package.json",
+                    r##"{ "imports": { "#lib/*": "./src/lib/*" } }"##,
+                ),
+                ("src/lib/types.ts", types),
+                ("src/routes/A.svelte", &component),
+                (
+                    "oxvelte.config.json",
+                    r#"{ "rules": { "svelte/require-event-prefix": "error" } }"#,
+                ),
+            ],
+        );
+        let found = rules(&project.lint(&["--json"]));
+        assert!(
+            found
+                .iter()
+                .any(|rule| rule == "svelte/require-event-prefix"),
+            "{source}: {found:?}"
+        );
+    }
 }

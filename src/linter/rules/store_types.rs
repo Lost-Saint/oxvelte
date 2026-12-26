@@ -1258,22 +1258,30 @@ fn library_export(source: &str, name: &str) -> Option<Type> {
     }
 }
 
-/// Find and read a module imported with a relative path, a `$lib` path, or a `#` path
-/// from the `imports` of `package.json`.
+/// Where a relative path, a `$lib` path, or a `#` path from the `imports` of
+/// `package.json` points to. The file extension may be missing.
+pub(super) fn local_import(source: &str, importer: &Path) -> Option<PathBuf> {
+    if source.starts_with('.') {
+        return Some(importer.parent()?.join(source));
+    }
+    if source.starts_with('#') {
+        return package_import(source, importer);
+    }
+    let rest = source.strip_prefix("$lib")?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let lib = std::path::absolute(importer)
+        .ok()?
+        .ancestors()
+        .map(|directory| directory.join("src/lib"))
+        .find(|lib| lib.is_dir())?;
+    Some(lib.join(rest.trim_start_matches('/')))
+}
+
+/// Find and read a module that [`local_import`] can locate.
 fn read_module(source: &str, importer: &Path) -> Option<(PathBuf, String)> {
-    let base = if source.starts_with('.') {
-        importer.parent()?.join(source)
-    } else if source.starts_with('#') {
-        package_import(source, importer)?
-    } else {
-        let rest = source.strip_prefix("$lib")?;
-        let lib = std::path::absolute(importer)
-            .ok()?
-            .ancestors()
-            .map(|directory| directory.join("src/lib"))
-            .find(|lib| lib.is_dir())?;
-        lib.join(rest.trim_start_matches('/'))
-    };
+    let base = local_import(source, importer)?;
     let base = base.to_str()?;
     // TypeScript allows importing `./store.ts` as `./store.js`.
     let stem = base.strip_suffix(".js").unwrap_or(base);
