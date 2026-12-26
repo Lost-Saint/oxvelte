@@ -3,8 +3,8 @@
 //! ⭐ Recommended
 
 use super::reference_tracker::{property_name, Trace};
-use super::resolved_pathname::{is_resolved_pathname, is_resolved_pathname_variable};
 use super::static_value::{static_value, StaticValue};
+use super::store_types::{Type, TypeResolver};
 use super::sveltekit::{
     contains_absolute_url, is_absolute_url, is_empty_string, navigation_calls, option_flag,
     path_references, uses_kit,
@@ -46,6 +46,9 @@ impl Rule for NoNavigationWithoutResolve {
         };
         let mut checker = Checker {
             program: &program,
+            types: program
+                .is_typescript
+                .then(|| TypeResolver::for_program(&program, ctx.file_path.as_deref())),
             resolve_references: path_references(&program, |name| {
                 matches!(name, "resolve" | "asset").then_some(Trace::Read)
             }),
@@ -167,6 +170,8 @@ struct Allowed {
 
 struct Checker<'p, 'a> {
     program: &'p ComponentProgram<'a>,
+    /// Only set for TypeScript, like upstream.
+    types: Option<TypeResolver<'p, 'a>>,
     resolve_references: FxHashSet<Span>,
     /// Identifiers already looked up for the current URL. Each one resolves only
     /// once, which also stops cycles.
@@ -214,14 +219,11 @@ impl<'a> Checker<'_, 'a> {
             Expression::Identifier(identifier) => {
                 if let Some(symbol) = self.find_variable(identifier) {
                     if let Some(declarator) = self.program.plain_declarator(symbol) {
-                        return is_resolved_pathname_variable(
-                            self.program,
-                            symbol,
-                            self.allowed.nullish,
-                        ) || declarator
-                            .init
-                            .as_ref()
-                            .is_some_and(|init| self.is_value_allowed(init));
+                        return self.is_resolved_pathname(|types| types.symbol(symbol))
+                            || declarator
+                                .init
+                                .as_ref()
+                                .is_some_and(|init| self.is_value_allowed(init));
                     }
                     if self.is_each_item_allowed(symbol, None) {
                         return true;
@@ -243,8 +245,15 @@ impl<'a> Checker<'_, 'a> {
             || (self.allowed.empty && is_empty_string(value))
             || (self.allowed.fragment && self.is_fragment(value))
             || (self.allowed.nullish && is_nullish(value))
-            || is_resolved_pathname(self.program, value, self.allowed.nullish)
+            || self.is_resolved_pathname(|types| types.expression(value))
             || self.is_resolve_call(value)
+    }
+
+    /// Whether a type is `ResolvedPathname`, which only `resolve()` gives.
+    fn is_resolved_pathname(&self, find: impl FnOnce(&TypeResolver<'_, 'a>) -> Type) -> bool {
+        self.types
+            .as_ref()
+            .is_some_and(|types| find(types).is_resolved_pathname(self.allowed.nullish))
     }
 
     /// Check every value an `{#each}` variable (or its member `key`) can take.

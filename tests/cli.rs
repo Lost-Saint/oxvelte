@@ -265,3 +265,107 @@ fn arrow_bodies_are_not_statements() {
     let lines: Vec<_> = found.iter().map(|d| d["line"].as_u64().unwrap()).collect();
     assert_eq!(lines, [3]);
 }
+
+const KIT_PROJECT: &str = r##"{
+    "devDependencies": { "@sveltejs/kit": "^3.0.0" },
+    "imports": { "#lib/*": "./*" }
+}"##;
+
+const PATHS: &str = "\
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
+export function story(slug: string) { return resolve('/[slug]', { slug }); }
+export const raw = (slug: string) => `/${slug}`;
+export function clean(value: string): ResolvedPathname;
+export function clean(value: string, fallback: ''): ResolvedPathname | '';
+export function clean(value: string, fallback: ResolvedPathname | '' = '/') { return fallback; }
+export type Prompt = { signedIn: true } | { signedIn: false; href: ResolvedPathname };
+export type RawPrompt = { signedIn: true } | { signedIn: false; href: string };
+";
+
+/// The lines where links in `component` lack a `resolve()`.
+fn unresolved_links(name: &str, component: &str) -> Vec<u64> {
+    let project = Project::new(
+        name,
+        &[
+            ("package.json", KIT_PROJECT),
+            ("paths.ts", PATHS),
+            ("A.svelte", component),
+        ],
+    );
+    let output = project.lint(&["--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    json.as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule"] == "svelte/no-navigation-without-resolve")
+        .map(|d| d["line"].as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn resolved_links_are_recognized_through_types() {
+    let component = "\
+<script lang=\"ts\">
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
+import { clean, story, type Prompt } from '#lib/paths.js';
+interface Props { name?: string; prompt: Prompt; hrefFor?: ((page: number) => ResolvedPathname) | undefined }
+let { name, prompt, hrefFor }: Props = $props();
+let user = $derived(name ? resolve('/[slug]', { slug: name }) : undefined);
+let home = $derived(name ? resolve('/about') : '/');
+let by = $derived.by(() => { if (name) return resolve('/a'); return resolve('/b'); });
+function local(page: number) { if (page) { return resolve('/a'); } else { return story('x'); } }
+goto(local(1));
+goto(clean('x'));
+</script>
+<a href={user}>x</a>
+<a href={home}>x</a>
+<a href={by}>x</a>
+<a href={story('x')}>x</a>
+{#if hrefFor}<a href={hrefFor(1)}>x</a>{/if}
+{#if !prompt.signedIn}<a href={prompt.href}>x</a>{/if}
+";
+    assert!(unresolved_links("links-resolved", component).is_empty());
+}
+
+#[test]
+fn unresolved_links_are_reported_through_types() {
+    let component = "\
+<script lang=\"ts\">
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
+import { clean, raw, type RawPrompt } from '#lib/paths.js';
+let { name, prompt }: { name?: string; prompt: RawPrompt } = $props();
+let root = $derived('/');
+function mixed() { if (name) return resolve('/a'); return raw('b'); }
+function maybe() { if (name) return resolve('/a'); }
+function inner() { const f = () => { return resolve('/a'); }; return String(f()); }
+async function later() { return resolve('/a'); }
+goto(maybe());
+</script>
+<a href={root}>x</a>
+<a href={mixed()}>x</a>
+<a href={inner()}>x</a>
+<a href={later()}>x</a>
+<a href={raw('x')}>x</a>
+<a href={clean('x', '')}>x</a>
+{#if !prompt.signedIn}<a href={prompt.href}>x</a>{/if}
+<a href={maybe()}>nullish links are fine</a>
+";
+    let lines = unresolved_links("links-unresolved", component);
+    assert_eq!(lines, [11, 13, 14, 15, 16, 17, 18, 19]);
+}
+
+#[test]
+fn stores_returned_by_functions_are_stores() {
+    let source = "<script lang=\"ts\">\nimport { makeCount } from './stores';\nconst count = makeCount();\n</script>\n{count}\n";
+    let stores = "import { writable } from 'svelte/store';\nexport function makeCount() {\n\treturn writable(0);\n}\n";
+    let project = Project::new(
+        "store-factory",
+        &[("stores.ts", stores), ("A.svelte", source)],
+    );
+    let found = rules(&project.lint(&["--json"]));
+    assert_eq!(found, ["svelte/require-store-reactive-access"]);
+}

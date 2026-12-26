@@ -68,7 +68,6 @@ mod sveltekit;
 mod name_pattern;
 mod postcss;
 mod reference_tracker;
-mod resolved_pathname;
 mod static_value;
 mod store_types;
 mod type_resolver;

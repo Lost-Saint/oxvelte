@@ -83,13 +83,13 @@ fn find_kit(path: &str) -> Kit {
     kit
 }
 
-fn ancestors_with<'p>(path: &'p Path, file: &'p str) -> impl Iterator<Item = &'p Path> {
+pub(super) fn ancestors_with<'p>(path: &'p Path, file: &'p str) -> impl Iterator<Item = &'p Path> {
     path.ancestors()
         .skip(1)
         .filter(move |folder| folder.join(file).is_file())
 }
 
-fn read_json(path: &Path) -> Option<serde_json::Value> {
+pub(super) fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
