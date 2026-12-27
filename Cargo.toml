@@ -45,3 +45,15 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+dbg_macro = "warn"
+exit = "warn"
+get_unwrap = "warn"
+todo = "warn"
+unimplemented = "warn"
