@@ -658,3 +658,111 @@ fn trailing_spaces_are_fixed_in_windows_files() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(project.read("A.svelte"), source.replace("  \r", "\r"));
 }
+
+/// The syntax error in a one-line component, as its column.
+fn syntax_error_column(name: &str, source: &str) -> Option<u64> {
+    let output = Project::new(name, &[("A.svelte", source)]).lint(&["--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    json.as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["rule"] == "syntax-error")
+        .map(|d| d["column"].as_u64().unwrap())
+}
+
+#[test]
+fn broken_template_expressions_are_syntax_errors() {
+    // `^` marks where the error is.
+    for (i, marked) in [
+        "<p>{a +^}</p>",
+        "<p>{a ^b}</p>",
+        "<p>{a^); (b}</p>",
+        "<p>^{'a}</p>",
+        "<p>^{a</p>",
+        "{@html a.^}",
+        "{@render a(^}",
+        "{#if a}{@const b = ^}{b}{/if}",
+        "{#if a ==^}b{/if}",
+        "{#if a}b{:else if c ==^}d{/if}",
+        "{#if a}b{:else}{c.^}{/if}",
+        "{#each a.^ as b}{b}{/each}",
+        "{#each a as { b ^c }}{b}{/each}",
+        "{#each a as b (b.^)}{b}{/each}",
+        "{#await a.^}b{:then c}{c}{/await}",
+        "{#await a}b{:then { c ^d }}{c}{/await}",
+        "{#key a.^}b{/key}",
+        "{#snippet a(b ^c)}{b}{/snippet}",
+        "<a href={b.^}>c</a>",
+        "<a href=\"x{b.^}\">c</a>",
+        "<a on:click={b.^}>c</a>",
+        "<a {...b.^}>c</a>",
+        "<a { ...b.^}>c</a>",
+        "<a {@attach b.^}>c</a>",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let column = marked.find('^').unwrap() as u64 + 1;
+        let found = syntax_error_column(&format!("broken-{i}"), &marked.replace('^', ""));
+        assert_eq!(found, Some(column), "{marked}");
+    }
+}
+
+#[test]
+fn expression_errors_only_mention_code_in_the_file() {
+    for (i, source) in ["{#if (a}b{/if}", "{#if a}{@const b = (c}{b}{/if}"]
+        .into_iter()
+        .enumerate()
+    {
+        let project = Project::new(&format!("unclosed-{i}"), &[("A.svelte", source)]);
+        let output = stderr(&project.lint(&[]));
+        assert!(
+            output.contains("Expected `,` or `)` but found the end of the expression"),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn valid_template_expressions_are_not_syntax_errors() {
+    for (i, source) in [
+        "<p>{a // why\n}</p>",
+        "<p>{/* why */}</p>",
+        "<p>{/* why */ a}</p>",
+        "<p>{a, b}</p>",
+        "<p>{{ a: 1 }.a}</p>",
+        "<p>{a as string}{a!}{a satisfies B}{<C>a}</p>",
+        "<p>{await a}</p>",
+        "<p>{`${a ? `{` : '}'}`}{a(/[}]/)}</p>",
+        "{#each a as { b, c: [d], ...e }, i (b)}{b}{/each}",
+        "{#each a as { b = 1 } (b)}{b}{/each}",
+        "{#each a as B[] as c}{c}{/each}",
+        "{#each { length: 3 }, i}{i}{/each}",
+        "{#each a as b // why\n}{b}{/each}",
+        "{#await a then { b, ...c }}{b}{:catch { message }}{message}{/await}",
+        "{#await a}{:then}b{:catch}c{/await}",
+        "{#if a}b{:else if c}d{:else}e{/if}",
+        "{#if a}{@const { b, c } = a}{@const d: number = 1}{b}{/if}",
+        "{#snippet a(b: string, { c = 1 }: D = {}, e?: F)}{b}{/snippet}{@render a?.(b)}",
+        "{#snippet a<T extends B>(b: T)}{b}{/snippet}",
+        "{const a = 1}{let b = $state(a)}{b}",
+        "<input bind:value={() => a, (v) => (a = v)} />",
+        "<a { ...b } {  c }>e</a>",
+        "<a style:color={b} class:c={d} on:click={() => { e; }} use:f={{ g: 1 }}>h</a>",
+        "<a class=\"b {c} d{e}\" title='{f}' href=/{g}>h</a>",
+        "<A let:b={{ c }}>{c}</A>",
+        "<textarea>{a}</textarea>",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let found = syntax_error_column(&format!("valid-{i}"), source);
+        assert_eq!(found, None, "{source}");
+    }
+}
+
+#[test]
+fn spreads_may_have_space_before_the_dots() {
+    let source = "<button { ...a }>b</button>\n";
+    assert!(lint_with("spread", "svelte/button-has-type", source).is_empty());
+}

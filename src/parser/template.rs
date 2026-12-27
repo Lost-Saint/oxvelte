@@ -2165,7 +2165,8 @@ impl<'a> TemplateParser<'a> {
         let recovery_start = self.pos;
         match self.parse_mustache() {
             Ok(node) => node,
-            Err(_) => {
+            Err(error) => {
+                self.report_syntax_error_at(error.to_string(), recovery_start);
                 // Restore pos and emit a single "{" text node so we make forward progress.
                 self.pos = recovery_start + 1;
                 TemplateNode::Text(Text {
@@ -2179,7 +2180,8 @@ impl<'a> TemplateParser<'a> {
     fn parse_element_with_recovery(&mut self, frame: FragmentFrame) -> FragmentStep<'a> {
         match self.parse_element(frame) {
             Ok(step) => step,
-            Err(_) => {
+            Err(error) => {
+                self.report_syntax_error(error.to_string());
                 let recovery_start = self.pos as u32;
                 while self.pos < self.source.len() {
                     let ch = self.source.as_bytes()[self.pos];
@@ -3881,10 +3883,13 @@ impl<'a> TemplateParser<'a> {
                 break;
             }
 
-            // Spread attribute: {...expr}
-            if self.looking_at("{...") {
+            // Spread attribute: {...expr}, also with space or comments before the dots
+            if self.looking_at("{")
+                && let dots = scanner::skip_blank_and_comments(self.source, self.pos + 1)
+                && self.source[dots..].starts_with("...")
+            {
                 let start = self.pos as u32;
-                self.eat("{...")?;
+                self.pos = dots + "...".len();
                 let expression_start = self.pos as u32;
                 self.read_expression()?;
                 let expression_span = Span::new(expression_start, self.pos as u32);
@@ -4707,7 +4712,7 @@ fn params_have_top_level_rest_parameter(params: &str) -> bool {
 }
 
 fn each_header_has_as_clause(raw_header: &str) -> bool {
-    scanner::find_top_level_spaced_word(raw_header.trim(), "as").is_some()
+    scanner::find_each_as(raw_header.trim()).is_some()
 }
 
 fn each_header_has_empty_index_binding(raw_header: &str) -> bool {
@@ -4727,16 +4732,8 @@ fn each_header_has_empty_index_binding(raw_header: &str) -> bool {
 
 fn each_header_context_rest(raw_header: &str) -> Option<&str> {
     let trimmed = raw_header.trim();
-    let as_idx = scanner::find_top_level_spaced_word(trimmed, "as")?;
-    let mut rest = trimmed[as_idx + "as".len()..].trim_start();
-
-    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as")
-        && rest[..const_as_idx].trim() == "const"
-    {
-        rest = rest[const_as_idx + "as".len()..].trim_start();
-    }
-
-    Some(rest)
+    let as_idx = scanner::find_each_as(trimmed)?;
+    Some(trimmed[as_idx + "as".len()..].trim_start())
 }
 
 /// Parse an `{#each}` header like `items as item, i (item.id)`.
@@ -4767,7 +4764,7 @@ fn parse_each_header(header_span: Span, raw_header: &str) -> EachHeaderParts {
         }
     };
 
-    let Some(as_idx) = scanner::find_top_level_spaced_word(header, "as") else {
+    let Some(as_idx) = scanner::find_each_as(header) else {
         return expression_only();
     };
 
@@ -4785,18 +4782,6 @@ fn parse_each_header(header_span: Span, raw_header: &str) -> EachHeaderParts {
     let leading = rest.len() - rest.trim_start().len();
     rest_start += leading;
     rest = &raw_header[rest_start..rest_limit];
-
-    // Handle Svelte 5 `as const as context` by skipping the marker and using
-    // the second `as` as the actual context boundary.
-    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as")
-        && rest[..const_as_idx].trim() == "const"
-    {
-        rest_start += const_as_idx + "as".len();
-        rest = &raw_header[rest_start..rest_limit];
-        let leading = rest.len() - rest.trim_start().len();
-        rest_start += leading;
-        rest = &raw_header[rest_start..rest_limit];
-    }
 
     let (rest_without_key_start, rest_without_key_end, key, key_span) =
         if let Some((paren_start, paren_end)) = scanner::find_trailing_top_level_parens(rest) {

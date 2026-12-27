@@ -266,9 +266,21 @@ pub(crate) fn find_expression_end(source: &str, mut pos: usize) -> usize {
 }
 
 pub(crate) fn find_top_level_spaced_word(source: &str, word: &str) -> Option<usize> {
+    top_level_spaced_words(source, word).first().copied()
+}
+
+/// The `as` before the context of an `{#each}` header. That is the last one, as in
+/// `items as Item[] as item`: the others are TypeScript casts.
+pub(crate) fn find_each_as(source: &str) -> Option<usize> {
+    top_level_spaced_words(source, "as").last().copied()
+}
+
+/// Positions of `word` outside brackets, with whitespace on both sides.
+fn top_level_spaced_words(source: &str, word: &str) -> Vec<usize> {
     let bytes = source.as_bytes();
     let mut pos = 0;
     let mut depth = 0i32;
+    let mut found = Vec::new();
 
     while pos < source.len() {
         match bytes[pos] {
@@ -300,13 +312,13 @@ pub(crate) fn find_top_level_spaced_word(source: &str, word: &str) -> Option<usi
             && source[pos..].starts_with(word)
             && has_spaced_word_boundary(source, pos, word.len())
         {
-            return Some(pos);
+            found.push(pos);
         }
 
         pos += utf8_char_len(bytes[pos]);
     }
 
-    None
+    found
 }
 
 pub(crate) fn find_top_level_comma(source: &str) -> Option<usize> {
@@ -489,6 +501,25 @@ fn skip_string_literal(source: &str, mut pos: usize, quote: u8) -> usize {
         pos += utf8_char_len(ch);
     }
     source.len()
+}
+
+/// Whether there is no code in `text`.
+pub(super) fn is_blank_or_comments(text: &str) -> bool {
+    skip_blank_and_comments(text, 0) == text.len()
+}
+
+/// The position of the first code at or after `pos`.
+pub(super) fn skip_blank_and_comments(source: &str, mut pos: usize) -> usize {
+    loop {
+        pos = source.len() - source[pos..].trim_start().len();
+        if source[pos..].starts_with("//") {
+            pos = skip_line_comment(source, pos);
+        } else if source[pos..].starts_with("/*") {
+            pos = skip_block_comment(source, pos);
+        } else {
+            return pos;
+        }
+    }
 }
 
 pub(super) fn skip_line_comment(source: &str, mut pos: usize) -> usize {

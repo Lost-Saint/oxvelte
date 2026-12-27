@@ -24,7 +24,8 @@ use oxc::span::SourceType;
 /// Uses TypeScript mode so TS syntax (`as`, satisfies, type assertions,
 /// generics) inside template expressions parses cleanly.
 pub fn parse_template_expression<'a>(text: &str, allocator: &'a Allocator) -> ParserReturn<'a> {
-    let wrapper = format!("void ({});\n", text);
+    // The newline ends a trailing `//` comment.
+    let wrapper = format!("void ({text}\n);\n");
     let wrapped = allocator.alloc_str(&wrapper);
     Parser::new(allocator, wrapped, SourceType::ts()).parse()
 }
@@ -35,8 +36,8 @@ pub fn parse_template_expression<'a>(text: &str, allocator: &'a Allocator) -> Pa
 pub fn unwrap_template_expression<'a, 'r>(
     result: &'r ParserReturn<'a>,
 ) -> Option<&'r Expression<'a>> {
-    let stmt = result.program.body.first()?;
-    let Statement::ExpressionStatement(es) = stmt else {
+    // More than one statement comes from text like `a); (b`.
+    let [Statement::ExpressionStatement(es)] = result.program.body.as_slice() else {
         return None;
     };
     let Expression::UnaryExpression(u) = &es.expression else {
@@ -74,6 +75,14 @@ mod tests {
         let alloc = Allocator::default();
         let r = parse_template_expression("/* hi */ 'foo'", &alloc);
         assert_eq!(r.program.comments.len(), 1);
+    }
+
+    #[test]
+    fn allows_a_trailing_line_comment() {
+        let alloc = Allocator::default();
+        let r = parse_template_expression("foo // why", &alloc);
+        assert!(!r.diagnostics.has_errors());
+        assert!(unwrap_template_expression(&r).is_some());
     }
 
     #[test]
