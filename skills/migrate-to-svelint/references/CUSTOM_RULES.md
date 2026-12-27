@@ -98,7 +98,7 @@ keep a minimal ESLint fallback.
 Build/install svelint with custom rules enabled:
 
 ```bash
-cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-rules
 ```
 
 Without the feature, `customRules` is ignored.

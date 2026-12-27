@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Lost-Saint/oxvelte.git"
+    "url": "git+https://github.com/Lost-Saint/svelint.git"
   },
   "packageManager": "bun@1.5.0",
   "scripts": {

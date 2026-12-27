@@ -27,13 +27,13 @@ The npm release includes custom rules and supports macOS (Intel and Apple Silico
 ### From GitHub
 
 ```bash
-cargo install --git https://github.com/Lost-Saint/oxvelte.git
+cargo install --git https://github.com/Lost-Saint/svelint.git
 ```
 
 ### From source
 
 ```bash
-git clone https://github.com/Lost-Saint/oxvelte.git svelint
+git clone https://github.com/Lost-Saint/svelint.git svelint
 cd svelint
 cargo build --release
 ```
@@ -80,19 +80,19 @@ This repo also includes a `migrate-to-svelint` skill for the [skills](https://gi
 Install the skill from this repository:
 
 ```bash
-npx skills add Lost-Saint/oxvelte --skill migrate-to-svelint
+npx skills add Lost-Saint/svelint --skill migrate-to-svelint
 ```
 
 For Codex:
 
 ```bash
-npx skills add Lost-Saint/oxvelte --skill migrate-to-svelint -a codex -g
+npx skills add Lost-Saint/svelint --skill migrate-to-svelint -a codex -g
 ```
 
 To inspect available skills before installing:
 
 ```bash
-npx skills add Lost-Saint/oxvelte --list
+npx skills add Lost-Saint/svelint --list
 ```
 
 Once the public skills registry indexes it, it can also be discovered with:

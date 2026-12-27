@@ -220,7 +220,7 @@ them before deleting ESLint:
 For svelint custom rules, install/build svelint with custom-rule support:
 
 ```bash
-cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-rules
 ```
 
 Do not silently drop a custom rule. If a rule cannot be ported, leave ESLint in
@@ -331,19 +331,19 @@ Use `npm install -D oxlint`, `yarn add -D oxlint`, or `bun add -d oxlint` if
 that is the project's package manager.
 
 ```bash
-cargo install --git https://github.com/Lost-Saint/oxvelte.git
+cargo install --git https://github.com/Lost-Saint/svelint.git
 ```
 
 If custom svelint rules were generated, use:
 
 ```bash
-cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-rules
 ```
 
 Or from source:
 
 ```bash
-git clone https://github.com/Lost-Saint/oxvelte.git svelint
+git clone https://github.com/Lost-Saint/svelint.git svelint
 cd svelint && cargo build --release
 ```
 

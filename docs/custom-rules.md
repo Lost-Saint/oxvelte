@@ -10,7 +10,7 @@ The npm binaries include custom rules. When building from source, enable the `cu
 
 ```bash
 # install with custom-rules support
-cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-rules
 
 # or from a local checkout
 cargo build --release --features custom-rules
