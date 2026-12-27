@@ -472,3 +472,16 @@ fn prop_types_are_followed_through_local_aliases() {
         );
     }
 }
+
+#[test]
+fn trailing_spaces_are_fixed_in_windows_files() {
+    let config = r#"{ "rules": { "svelte/no-trailing-spaces": "error" } }"#;
+    let source = "<p>1</p>\r\n<p>2</p>\r\n<p>3</p>\r\n<p>4</p>  \r\n<p>5</p>\r\n";
+    let project = Project::new(
+        "crlf-fix",
+        &[("A.svelte", source), ("svelint.config.json", config)],
+    );
+    let output = project.lint(&["--fix"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(project.read("A.svelte"), source.replace("  \r", "\r"));
+}

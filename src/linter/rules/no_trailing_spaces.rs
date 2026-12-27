@@ -1,6 +1,7 @@
 //! `svelte/no-trailing-spaces` — disallow trailing whitespace at the end of lines.
 //! 🔧 Fixable (Extension Rule)
 
+use crate::line_index::LineIndex;
 use crate::linter::{Fix, LintContext, Rule};
 use oxc::span::Span;
 use std::collections::HashSet;
@@ -40,39 +41,37 @@ impl Rule for NoTrailingSpaces {
 
         collect_ignored_lines(source, ignore_comments, &mut ignored_lines);
 
-        let mut offset = 0usize;
-        for (line_idx, line) in source.lines().enumerate() {
-            let line_num = line_idx + 1; // 1-indexed
-            let line_start = offset;
-            let line_end = offset + line.len();
+        let mut next_line_start = 0;
+        for (line_idx, full_line) in source.split_inclusive('\n').enumerate() {
+            let line_start = next_line_start;
+            next_line_start += full_line.len();
 
-            if skip_blank_lines && line.trim().is_empty() {
-                offset = line_end + 1;
+            let line = full_line.trim_end_matches(['\r', '\n']);
+            let trimmed = line.trim_end();
+            if trimmed.len() == line.len()
+                || (skip_blank_lines && trimmed.is_empty())
+                || ignored_lines.contains(&line_idx)
+            {
                 continue;
             }
-
-            if !ignored_lines.contains(&line_num) {
-                let trimmed = line.trim_end();
-                if trimmed.len() < line.len() {
-                    let span = Span::new((line_start + trimmed.len()) as u32, line_end as u32);
-                    ctx.diagnostic_with_fix(
-                        "Trailing spaces not allowed.",
-                        span,
-                        Fix {
-                            span,
-                            replacement: String::new(),
-                        },
-                    );
-                }
-            }
-
-            offset = line_end + 1; // +1 for newline
+            let span = Span::new(
+                (line_start + trimmed.len()) as u32,
+                (line_start + line.len()) as u32,
+            );
+            ctx.diagnostic_with_fix(
+                "Trailing spaces not allowed.",
+                span,
+                Fix {
+                    span,
+                    replacement: String::new(),
+                },
+            );
         }
     }
 }
 
 fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut HashSet<usize>) {
-    let line_starts = build_line_starts(source);
+    let lines = LineIndex::new(source);
     let bytes = source.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -105,8 +104,8 @@ fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut Hash
             let end_pos = if i + 2 < len { i + 3 } else { len };
             i = end_pos;
             if ignore_comments {
-                let sl = line_number_at(&line_starts, start_pos);
-                let el = line_number_at(&line_starts, end_pos.saturating_sub(1));
+                let sl = lines.line(start_pos);
+                let el = lines.line(end_pos.saturating_sub(1));
                 for ln in sl..el {
                     ignored.insert(ln);
                 }
@@ -119,7 +118,7 @@ fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut Hash
                 i += 1;
             }
             if ignore_comments {
-                ignored.insert(line_number_at(&line_starts, start_pos));
+                ignored.insert(lines.line(start_pos));
             }
             continue;
         }
@@ -131,8 +130,8 @@ fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut Hash
             }
             i += 2;
             if ignore_comments {
-                let sl = line_number_at(&line_starts, start_pos);
-                let el = line_number_at(&line_starts, i.saturating_sub(1));
+                let sl = lines.line(start_pos);
+                let el = lines.line(i.saturating_sub(1));
                 for ln in sl..el {
                     ignored.insert(ln);
                 }
@@ -165,8 +164,8 @@ fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut Hash
             }
             let close_pos = i;
             i += 1;
-            let ol = line_number_at(&line_starts, open_pos);
-            let cl = line_number_at(&line_starts, close_pos);
+            let ol = lines.line(open_pos);
+            let cl = lines.line(close_pos);
             if cl > ol {
                 for ln in ol..cl {
                     ignored.insert(ln);
@@ -175,18 +174,5 @@ fn collect_ignored_lines(source: &str, ignore_comments: bool, ignored: &mut Hash
             continue;
         }
         i += 1;
-    }
-}
-
-fn build_line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-        .collect()
-}
-
-fn line_number_at(line_starts: &[usize], offset: usize) -> usize {
-    match line_starts.binary_search(&offset) {
-        Ok(idx) => idx + 1,
-        Err(idx) => idx, // idx is the insertion point; line is idx (1-indexed = idx)
     }
 }
