@@ -16,7 +16,7 @@ cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-
 cargo build --release --features custom-rules
 ```
 
-Without the feature, the `customRules` config option is silently ignored.
+Without the feature, svelint warns that it ignores the `customRules` config option. With it, a rule file that is missing or doesn't load is an error.
 
 ## Configuring
 

@@ -28,16 +28,42 @@
 use crate::linter::{Fix, LintContext, Rule};
 use boa_engine::{Context, Source};
 use oxc::span::Span;
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Why a custom rule can't be loaded or run.
+#[derive(Debug, Error)]
+pub enum CustomRuleError {
+    #[error("could not load custom rule {}: {source}", path.display())]
+    Load {
+        path: PathBuf,
+        source: Box<CustomRuleError>,
+    },
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("could not pass the file to the rule: {0}")]
+    Serialize(#[from] serde_json::Error),
+    #[error("{0}")]
+    JavaScript(String),
+    #[error("a rule file must use `export default {{ ... }}` or `module.exports = {{ ... }}`")]
+    NoExport,
+    #[error("a rule must have a `name`")]
+    NoName,
+}
+
+impl From<boa_engine::JsError> for CustomRuleError {
+    fn from(error: boa_engine::JsError) -> Self {
+        // `JsError` can hold values of its engine, which can't leave the thread.
+        Self::JavaScript(error.to_string())
+    }
+}
 
 /// A lint rule implemented in JavaScript, executed via boa_engine.
 pub struct ScriptRule {
     name: &'static str,
     source: String,
 }
-
-unsafe impl Send for ScriptRule {}
-unsafe impl Sync for ScriptRule {}
 
 impl Rule for ScriptRule {
     fn name(&self) -> &'static str {
@@ -68,13 +94,11 @@ struct JsDiag {
 }
 
 impl ScriptRule {
-    fn run_js(&self, ctx: &mut LintContext) -> Result<(), String> {
+    fn run_js(&self, ctx: &mut LintContext) -> Result<(), CustomRuleError> {
         let mut js = Context::default();
 
-        let ast_json =
-            serde_json::to_string(&ctx.ast).map_err(|e| format!("AST serialize: {}", e))?;
-        let source_json =
-            serde_json::to_string(ctx.source).map_err(|e| format!("source serialize: {}", e))?;
+        let ast_json = serde_json::to_string(&ctx.ast)?;
+        let source_json = serde_json::to_string(ctx.source)?;
         let options_json = ctx
             .config
             .options
@@ -87,11 +111,10 @@ impl ScriptRule {
             .as_ref()
             .map(|v| v.to_string())
             .unwrap_or_else(|| "null".to_string());
-        let file_path_json = ctx
-            .file_path
-            .as_ref()
-            .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
-            .unwrap_or_else(|| "null".to_string());
+        let file_path_json = ctx.file_path.as_ref().map_or_else(
+            || "null".to_string(),
+            |path| Value::from(path.as_str()).to_string(),
+        );
 
         let script = format!(
             "{prelude}\n\
@@ -131,14 +154,8 @@ impl ScriptRule {
             rule_code = self.source,
         );
 
-        let result = js
-            .eval(Source::from_bytes(script.as_bytes()))
-            .map_err(|e| format!("{}", e))?;
-
-        let json_str = result
-            .to_string(&mut js)
-            .map_err(|e| format!("{}", e))?
-            .to_std_string_escaped();
+        let result = js.eval(Source::from_bytes(script.as_bytes()))?;
+        let json_str = result.to_string(&mut js)?.to_std_string_escaped();
 
         let diags: Vec<JsDiag> = serde_json::from_str(&json_str).unwrap_or_default();
 
@@ -185,31 +202,31 @@ function __visit(n, fn) {
 "#;
 
 /// Load custom rule files from glob patterns relative to `config_dir`.
-pub fn load_custom_rules(patterns: &[String], config_dir: &Path) -> Vec<Box<dyn Rule>> {
-    let paths = resolve_paths(patterns, config_dir);
-    let mut rules: Vec<Box<dyn Rule>> = Vec::new();
-
-    for path in paths {
-        match load_rule_file(&path) {
+pub fn load_custom_rules(
+    patterns: &[String],
+    config_dir: &Path,
+) -> Result<Vec<Box<dyn Rule>>, CustomRuleError> {
+    resolve_paths(patterns, config_dir)?
+        .into_iter()
+        .map(|path| match load_rule_file(&path) {
             Ok(rule) => {
                 eprintln!(
                     "svelint: loaded custom rule \"{}\" from {}",
                     rule.name,
                     path.display()
                 );
-                rules.push(Box::new(rule));
+                Ok(Box::new(rule) as Box<dyn Rule>)
             }
-            Err(e) => {
-                eprintln!("svelint: error loading {}: {}", path.display(), e);
-            }
-        }
-    }
-
-    rules
+            Err(source) => Err(CustomRuleError::Load {
+                path,
+                source: Box::new(source),
+            }),
+        })
+        .collect()
 }
 
-fn load_rule_file(path: &Path) -> Result<ScriptRule, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| format!("read error: {}", e))?;
+fn load_rule_file(path: &Path) -> Result<ScriptRule, CustomRuleError> {
+    let content = std::fs::read_to_string(path)?;
 
     // Transform module syntax into a plain var assignment boa can eval.
     let transformed = if content.contains("export default") {
@@ -219,68 +236,125 @@ fn load_rule_file(path: &Path) -> Result<ScriptRule, String> {
             "var __rule = (function() {{\
                var module = {{ exports: {{}} }};\
                var exports = module.exports;\
-               {}\
+               {content}\n\
                return module.exports;\
-             }})()",
-            content
+             }})()"
         )
     } else {
-        return Err(
-            "Rule file must use `export default { ... }` or `module.exports = { ... }`".into(),
-        );
+        return Err(CustomRuleError::NoExport);
     };
 
-    let name = extract_rule_name(&transformed)?;
-    let leaked: &'static str = Box::leak(name.into_boxed_str());
+    // Rules live as long as the process, and `Rule::name` is `&'static str`.
+    let name: &'static str = extract_rule_name(&transformed)?.leak();
 
     Ok(ScriptRule {
-        name: leaked,
+        name,
         source: transformed,
     })
 }
 
 /// Evaluate the rule source just enough to read its `name` property.
-fn extract_rule_name(source: &str) -> Result<String, String> {
+fn extract_rule_name(source: &str) -> Result<String, CustomRuleError> {
     let mut ctx = Context::default();
-    let script = format!("{}\nString(__rule.name)", source);
-    let result = ctx
-        .eval(Source::from_bytes(script.as_bytes()))
-        .map_err(|e| format!("parse error: {}", e))?;
-    let name = result
-        .to_string(&mut ctx)
-        .map_err(|e| format!("{}", e))?
-        .to_std_string_escaped();
-
+    let script = format!("{source}\nString(__rule.name)");
+    let result = ctx.eval(Source::from_bytes(script.as_bytes()))?;
+    let name = result.to_string(&mut ctx)?.to_std_string_escaped();
     if name.is_empty() || name == "undefined" {
-        return Err("Rule must have a `name` property".into());
+        return Err(CustomRuleError::NoName);
     }
     Ok(name)
 }
 
-/// Resolve glob patterns like `"./rules/*.js"` into concrete file paths.
-fn resolve_paths(patterns: &[String], config_dir: &Path) -> Vec<PathBuf> {
+/// Resolve patterns like `"./rules/*.js"` into file paths. A file that a pattern
+/// names directly doesn't have to exist, so that loading it reports the mistake.
+fn resolve_paths(patterns: &[String], config_dir: &Path) -> Result<Vec<PathBuf>, CustomRuleError> {
     let mut paths = Vec::new();
     for pattern in patterns {
         let full = config_dir.join(pattern);
-        if full.is_file() {
+        let extension = full
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("*."));
+        let (Some(extension), Some(directory)) = (extension, full.parent()) else {
             paths.push(full);
-        } else if let Some(parent) = full.parent() {
-            if parent.is_dir() {
-                if let Some(name) = full.file_name().and_then(|n| n.to_str()) {
-                    if let Some(ext) = name.strip_prefix("*.") {
-                        if let Ok(entries) = std::fs::read_dir(parent) {
-                            for entry in entries.flatten() {
-                                let p = entry.path();
-                                if p.is_file() && p.extension().is_some_and(|e| e == ext) {
-                                    paths.push(p);
-                                }
-                            }
-                        }
-                    }
-                }
+            continue;
+        };
+        let entries = std::fs::read_dir(directory).map_err(|source| CustomRuleError::Load {
+            path: full.clone(),
+            source: Box::new(source.into()),
+        })?;
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_file() && path.extension().is_some_and(|e| e == extension) {
+                paths.push(path);
             }
         }
     }
     paths.sort();
-    paths
+    paths.dedup();
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::SvelintConfig;
+    use crate::linter::{Linter, RuleOptions};
+
+    fn write_rule(name: &str, source: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("svelint-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rule.js"), source).unwrap();
+        dir
+    }
+
+    fn load(name: &str, source: &str) -> Result<Vec<Box<dyn Rule>>, CustomRuleError> {
+        let dir = write_rule(name, source);
+        let rules = load_custom_rules(&["./*.js".into(), "./rule.js".into()], &dir);
+        std::fs::remove_dir_all(dir).unwrap();
+        rules
+    }
+
+    const RUN: &str = r#"run(ctx) {
+        ctx.walk((node) => {
+            if (node.type === "Element" && node.name === "div") {
+                ctx.diagnosticWithFix(ctx.filePath, node.span, { span: node.span, replacement: "" });
+            }
+        });
+    }"#;
+
+    #[test]
+    fn runs_javascript_rules() {
+        for (name, export) in [("esm", "export default"), ("cjs", "module.exports =")] {
+            let source = format!(r#"{export} {{ name: "custom/no-div", {RUN} }}; // done"#);
+            let rules = load(name, &source).unwrap();
+            assert_eq!(rules.len(), 1, "a file matched twice is one rule");
+
+            let config = SvelintConfig::parse("{}").unwrap();
+            let found = Linter::recommended().with_custom_rules(rules).lint(
+                r#"a"b.svelte"#,
+                "<p>a</p><div>b</div>",
+                &RuleOptions::Project(&config),
+            );
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].rule_name, "custom/no-div");
+            assert_eq!(found[0].message, r#"a"b.svelte"#);
+            assert_eq!(found[0].span, Span::new(8, 20));
+            assert!(found[0].fix.is_some());
+        }
+    }
+
+    #[test]
+    fn reports_rules_that_do_not_load() {
+        for (name, source) in [
+            ("no-export", "const a = 1;"),
+            ("no-name", "export default { run() {} };"),
+            ("syntax", "export default { name: "),
+        ] {
+            let error = load(name, source).err().expect(name).to_string();
+            assert!(error.contains("rule.js"), "{error}");
+        }
+        let missing = load_custom_rules(&["./missing.js".into()], Path::new("."));
+        assert!(missing.is_err());
+    }
 }

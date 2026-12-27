@@ -10,8 +10,7 @@ pub mod custom_rules;
 #[cfg(test)]
 mod linter_fixture_tests {
     use crate::config::SvelintConfig;
-    use crate::linter::{LintDiagnostic, Linter, RuleConfig};
-    use crate::parser;
+    use crate::linter::{LintDiagnostic, Linter, RuleConfig, RuleOptions};
 
     /// Load the rule config for a specific fixture file.
     /// Checks for `<basename>-config.json` first, then `_config.json` as default.
@@ -31,24 +30,23 @@ mod linter_fixture_tests {
             None
         };
 
-        if let Some(path) = config_path {
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-                    // Extract rule options from the config
-                    let options = json.get("options").cloned().or_else(|| {
-                        json.get("rules").and_then(|r| {
-                            // ESLint format: { "rules": { "svelte/rule-name": ["error", options] } }
-                            r.as_object().and_then(|m| {
-                                m.values()
-                                    .next()
-                                    .and_then(|v| v.as_array().and_then(|a| a.get(1).cloned()))
-                            })
-                        })
-                    });
-                    let settings = json.get("settings").cloned();
-                    return RuleConfig { options, settings };
-                }
-            }
+        if let Some(path) = config_path
+            && let Ok(content) = std::fs::read_to_string(&path)
+            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&content)
+        {
+            // Extract rule options from the config
+            let options = json.get("options").cloned().or_else(|| {
+                json.get("rules").and_then(|r| {
+                    // ESLint format: { "rules": { "svelte/rule-name": ["error", options] } }
+                    r.as_object().and_then(|m| {
+                        m.values()
+                            .next()
+                            .and_then(|v| v.as_array().and_then(|a| a.get(1).cloned()))
+                    })
+                })
+            });
+            let settings = json.get("settings").cloned();
+            return RuleConfig { options, settings };
         }
         RuleConfig::default()
     }
@@ -138,16 +136,7 @@ mod linter_fixture_tests {
         config: RuleConfig,
         file_path: &str,
     ) -> Vec<LintDiagnostic> {
-        if file_path.ends_with(".svelte") {
-            let alloc = oxc::allocator::Allocator::default();
-            let result = parser::parse(source, &alloc);
-            lint.lint_with_config_and_path(&result.ast, source, config, file_path)
-        } else if file_path.ends_with(".svelte.js") || file_path.ends_with(".svelte.ts") {
-            let is_ts = file_path.ends_with(".ts");
-            lint.lint_svelte_script_with_config_and_path(source, is_ts, config, file_path)
-        } else {
-            lint.lint_script_with_config_and_path(source, config, file_path)
-        }
+        lint.lint(file_path, source, &RuleOptions::Fixed(config))
     }
 
     fn run_linter_valid(rule_name: &str) {
@@ -260,8 +249,6 @@ mod linter_fixture_tests {
     #[test]
     fn linter_project_config_passes_rule_options() {
         let source = r#"<button type="button">Save</button>"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = parser::parse(source, &alloc);
         let config = SvelintConfig::parse(
             r#"{
                 "rules": {
@@ -271,12 +258,7 @@ mod linter_fixture_tests {
         )
         .unwrap();
 
-        let diags = Linter::all().lint_with_project_config_and_path(
-            &result.ast,
-            source,
-            &config,
-            "fixture.svelte",
-        );
+        let diags = Linter::all().lint("fixture.svelte", source, &RuleOptions::Project(&config));
 
         assert!(
             diags.iter().any(|d| d.rule_name == "svelte/button-has-type"

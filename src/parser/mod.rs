@@ -22,6 +22,24 @@ pub struct ParseResult<'a> {
     pub errors: Vec<OxcDiagnostic>,
 }
 
+impl ParseResult<'_> {
+    /// The first error that makes the file unparseable. The other errors are ones
+    /// the compiler reports after parsing, which ESLint doesn't report either.
+    pub fn syntax_error(&self) -> Option<&OxcDiagnostic> {
+        self.errors
+            .iter()
+            .find(|error| error.code.number.as_deref() == Some(SYNTAX_ERROR_CODE))
+    }
+}
+
+const SYNTAX_ERROR_CODE: &str = "syntax";
+
+fn syntax_error(message: impl Into<String>, position: usize) -> OxcDiagnostic {
+    OxcDiagnostic::error(message.into())
+        .with_error_code("svelte", SYNTAX_ERROR_CODE)
+        .with_label(Span::empty(position as u32))
+}
+
 /// Parse a `.svelte` source string. The supplied `allocator` owns any
 /// pre-parsed template-expression AST nodes attached to the returned
 /// `SvelteAst` — it must outlive the result.
@@ -219,12 +237,7 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
     let mut block_depth = 0usize;
     for token in SvelteScanner::new(source) {
         match token.kind {
-            TokenKind::StartTag {
-                name,
-                attrs,
-                self_closing,
-            } => {
-                let _ = attrs;
+            TokenKind::StartTag { name, self_closing } => {
                 if !self_closing && should_track_element(name) {
                     element_stack.push(name);
                 }
@@ -242,18 +255,16 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
                 content_span,
                 closed,
             } => {
-                if block_depth > 0
-                    || !element_stack.is_empty()
-                    || element_stack.iter().any(|open| *open == "svelte:head")
-                {
+                if block_depth > 0 || !element_stack.is_empty() {
                     continue;
                 }
 
                 if name == "script" {
                     if !closed {
-                        regions
-                            .errors
-                            .push(OxcDiagnostic::error("Unclosed top-level script block"));
+                        regions.errors.push(syntax_error(
+                            "Unclosed top-level script block",
+                            token.span.start as usize,
+                        ));
                     }
                     let context_attr = find_attr(attrs, "context");
                     if !matches!(context_attr, None | Some(Some("module"))) {
@@ -289,24 +300,27 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
 
                     if is_module {
                         if regions.module.is_some() {
-                            regions.errors.push(OxcDiagnostic::error(
+                            regions.errors.push(syntax_error(
                                 "Duplicate top-level module script block",
+                                token.span.start as usize,
                             ));
                         } else {
                             regions.module = Some(region);
                         }
                     } else if regions.instance.is_some() {
-                        regions.errors.push(OxcDiagnostic::error(
+                        regions.errors.push(syntax_error(
                             "Duplicate top-level instance script block",
+                            token.span.start as usize,
                         ));
                     } else {
                         regions.instance = Some(region);
                     }
                 } else if name == "style" {
                     if !closed {
-                        regions
-                            .errors
-                            .push(OxcDiagnostic::error("Unclosed top-level style block"));
+                        regions.errors.push(syntax_error(
+                            "Unclosed top-level style block",
+                            token.span.start as usize,
+                        ));
                     }
                     let region = Region {
                         content,
@@ -318,35 +332,24 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
                         content_span,
                     };
                     if regions.style.is_some() {
-                        regions
-                            .errors
-                            .push(OxcDiagnostic::error("Duplicate top-level style block"));
+                        regions.errors.push(syntax_error(
+                            "Duplicate top-level style block",
+                            token.span.start as usize,
+                        ));
                     } else {
                         regions.style = Some(region);
                     }
                 }
             }
-            TokenKind::Text(text) | TokenKind::HtmlComment(text) => {
-                let _ = text;
-            }
-            TokenKind::Mustache { expression } => {
-                let _ = expression;
-            }
-            TokenKind::BlockStart {
-                keyword,
-                expression,
-            } => {
-                let _ = (keyword, expression);
+            TokenKind::BlockStart { keyword } => {
                 if element_stack.is_empty() && is_structural_block_keyword(keyword) {
                     block_depth += 1;
                 }
             }
-            TokenKind::BlockContinuation {
-                keyword,
-                expression,
-            } => {
-                let _ = (keyword, expression);
-            }
+            TokenKind::Text
+            | TokenKind::HtmlComment
+            | TokenKind::Mustache
+            | TokenKind::BlockContinuation => {}
             TokenKind::BlockEnd { keyword } => {
                 if is_structural_block_keyword(keyword) {
                     block_depth = block_depth.saturating_sub(1);

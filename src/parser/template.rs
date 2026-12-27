@@ -4,7 +4,7 @@
 //! `<style>` blocks) into a tree of [`TemplateNode`]s.
 
 use crate::ast::*;
-use crate::parser::scanner;
+use crate::parser::scanner::{self, utf8_char_len};
 use oxc::allocator::Allocator;
 use oxc::span::Span;
 use oxc_diagnostics::OxcDiagnostic;
@@ -30,7 +30,10 @@ pub fn parse_fragment_with_errors<'a>(
     match parser.parse_root_fragment() {
         Ok(fragment) => (fragment, parser.errors),
         Err(error) => {
-            parser.errors.push(error);
+            let position = parser.pos;
+            parser
+                .errors
+                .push(super::syntax_error(error.to_string(), position));
             (
                 Fragment {
                     nodes: Vec::new(),
@@ -86,6 +89,10 @@ struct TemplateParser<'a> {
     template_tag_spans: Vec<TemplateTagSpan>,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a step is consumed right away, and boxing would allocate for each node"
+)]
 enum FragmentStep<'a> {
     Node(TemplateNode<'a>),
     /// The dispatch step encountered a token that can't be handled inside
@@ -320,6 +327,16 @@ enum AwaitArmKind {
 }
 
 impl<'a> OpenBlock<'a> {
+    fn start(&self) -> usize {
+        match self {
+            Self::Key { block_start, .. }
+            | Self::Snippet { block_start, .. }
+            | Self::Each { block_start, .. }
+            | Self::If { block_start, .. }
+            | Self::Await(OpenAwaitBlock { block_start, .. }) => *block_start as usize,
+        }
+    }
+
     fn close_kind(&self) -> BlockClose {
         match self {
             Self::Key { .. } => BlockClose::Key,
@@ -547,8 +564,9 @@ impl<'a> TemplateParser<'a> {
         unclosed_at_eof_outer: bool,
     ) -> Result<(), OxcDiagnostic> {
         if let Some(OpenNode::Element(pending)) = self.open_nodes.last() {
-            let name = pending.name.clone();
-            self.report_unclosed_eof(format!("`<{name}>` was left open"));
+            let start = pending.span_start as usize;
+            let message = format!("`<{}>` was left open", pending.name);
+            self.report_unclosed_eof(message, start);
         }
         self.finalize_top_open_element(None, unclosed_at_eof_outer)
     }
@@ -1230,8 +1248,8 @@ impl<'a> TemplateParser<'a> {
         match self.open_nodes.last() {
             Some(OpenNode::Element(_)) => self.implicit_close_top_open_element(),
             Some(OpenNode::Block(block)) => {
-                let close = block.close_kind();
-                self.report_error(close.unclosed_message());
+                let message = block.close_kind().unclosed_message();
+                self.report_syntax_error_at(message, block.start());
                 self.implicit_close_top_open_block()
             }
             None => Ok(()),
@@ -1254,8 +1272,8 @@ impl<'a> TemplateParser<'a> {
             Some(OpenNode::Element(_)) => {
                 self.implicit_close_top_open_element_at_eof(!is_innermost)
             }
-            Some(OpenNode::Block(_)) => {
-                self.report_unclosed_eof("Block was left open");
+            Some(OpenNode::Block(block)) => {
+                self.report_unclosed_eof("Block was left open", block.start());
                 self.implicit_close_top_open_block_at_eof(!is_innermost)
             }
             None => Ok(()),
@@ -1329,17 +1347,19 @@ impl<'a> TemplateParser<'a> {
         }
 
         // Check for implicit closing (e.g., <li> closes previous <li>).
-        if let Some(parent_name) = parent_open_name.as_deref() {
-            if self.looking_at("<") && !self.looking_at("</") && !self.looking_at("<!") {
-                let peek_name = self.peek_tag_name();
-                if should_implicitly_close(parent_name, &peek_name) {
-                    self.last_auto_closed_tag = Some(AutoClosedTag {
-                        tag: parent_name.to_string(),
-                        reason: peek_name.clone(),
-                    });
-                    self.implicit_close_top_open_element()?;
-                    return Ok(FragmentStep::Continue);
-                }
+        if let Some(parent_name) = parent_open_name.as_deref()
+            && self.looking_at("<")
+            && !self.looking_at("</")
+            && !self.looking_at("<!")
+        {
+            let peek_name = self.peek_tag_name();
+            if should_implicitly_close(parent_name, &peek_name) {
+                self.last_auto_closed_tag = Some(AutoClosedTag {
+                    tag: parent_name.to_string(),
+                    reason: peek_name.clone(),
+                });
+                self.implicit_close_top_open_element()?;
+                return Ok(FragmentStep::Continue);
             }
         }
 
@@ -1372,13 +1392,13 @@ impl<'a> TemplateParser<'a> {
             // No element is currently open.
             if frame.is_root() {
                 if let Some(reason) = self.take_auto_closed_reason(&close_name) {
-                    self.report_error(format!(
+                    self.report_syntax_error(format!(
                         "`</{close_name}>` attempted to close element that was already automatically closed by `<{reason}>` (cannot nest `<{reason}>` inside `<{close_name}>`)"
                     ));
                 } else if is_void_element(&close_name) {
-                    self.report_error("Void elements cannot have children or closing tags");
+                    self.report_syntax_error("Void elements cannot have children or closing tags");
                 } else {
-                    self.report_error(format!(
+                    self.report_syntax_error(format!(
                         "`</{close_name}>` attempted to close an element that was not open"
                     ));
                 }
@@ -1387,7 +1407,6 @@ impl<'a> TemplateParser<'a> {
             } else {
                 // Inside a recovery frame with no open elements — bubble up
                 // so the recovery's caller can keep parsing past the close.
-                let _ = close_name;
                 Ok(FragmentStep::Exit)
             }
         } else if self.looking_at_block_close() {
@@ -1419,7 +1438,7 @@ impl<'a> TemplateParser<'a> {
                         // report "Expected token kind" and finalize without
                         // consuming the close, so an outer recursive block
                         // can still claim it.
-                        self.report_error(format!("Expected token {}", kind.tag()));
+                        self.report_syntax_error(format!("Expected token {}", kind.tag()));
                         self.implicit_close_top_open_block()?;
                         return Ok(FragmentStep::Continue);
                     }
@@ -1427,13 +1446,12 @@ impl<'a> TemplateParser<'a> {
             }
 
             if is_root {
-                self.report_error("Unexpected block closing tag");
+                self.report_syntax_error("Unexpected block closing tag");
                 self.consume_block_close()?;
                 Ok(FragmentStep::Continue)
             } else {
                 // Block closing tag inside a recovery frame — bubble up so
                 // the recovery's caller sees it.
-                let _ = found;
                 Ok(FragmentStep::Exit)
             }
         } else if self.looking_at("{:") {
@@ -1456,7 +1474,7 @@ impl<'a> TemplateParser<'a> {
                             self.handle_each_else_continuation()?;
                             return Ok(FragmentStep::Continue);
                         }
-                        self.report_error("Expected token {:else}");
+                        self.report_syntax_error("Expected token {:else}");
                         self.consume_continuation_body()?;
                         return Ok(FragmentStep::Continue);
                     }
@@ -1470,14 +1488,14 @@ impl<'a> TemplateParser<'a> {
                             return Ok(FragmentStep::Continue);
                         }
                         BlockContinuation::InvalidElseIf => {
-                            self.report_error("'elseif' should be 'else if'");
+                            self.report_syntax_error("'elseif' should be 'else if'");
                             self.consume_continuation_body()?;
                             return Ok(FragmentStep::Continue);
                         }
                         BlockContinuation::Then
                         | BlockContinuation::Catch
                         | BlockContinuation::Other => {
-                            self.report_error("Expected token {:else} or {:else if}");
+                            self.report_syntax_error("Expected token {:else} or {:else if}");
                             self.consume_continuation_body()?;
                             return Ok(FragmentStep::Continue);
                         }
@@ -1495,7 +1513,7 @@ impl<'a> TemplateParser<'a> {
                         | BlockContinuation::ElseIf
                         | BlockContinuation::InvalidElseIf
                         | BlockContinuation::Other => {
-                            self.report_error("Expected token {:then ...} or {:catch ...}");
+                            self.report_syntax_error("Expected token {:then ...} or {:catch ...}");
                             self.consume_continuation_body()?;
                             return Ok(FragmentStep::Continue);
                         }
@@ -1509,7 +1527,6 @@ impl<'a> TemplateParser<'a> {
 
             // Block continuation tag the topmost flat block didn't claim —
             // bubble up so a recovery frame (or root) can move past it.
-            let _ = continuation;
             Ok(FragmentStep::Exit)
         } else if self.looking_at("<!--") {
             self.parse_comment().map(FragmentStep::Node)
@@ -1519,7 +1536,7 @@ impl<'a> TemplateParser<'a> {
         ) || self
             .looking_at_svelte_keyword_missing_whitespace("{@", &["html", "render", "const"])
         {
-            self.report_error("Expected whitespace");
+            self.report_syntax_error("Expected whitespace");
             Ok(FragmentStep::Node(self.parse_mustache_with_recovery()))
         } else if self.looking_at_block_start("if") {
             self.parse_if_block()
@@ -1540,7 +1557,7 @@ impl<'a> TemplateParser<'a> {
         } else if self.looking_at_special_tag("render") {
             self.parse_render_tag().map(FragmentStep::Node)
         } else if self.looking_at("{@") {
-            self.report_error("Expected 'html', 'render', 'attach', 'const', or 'debug'");
+            self.report_syntax_error("Expected 'html', 'render', 'attach', 'const', or 'debug'");
             Ok(FragmentStep::Node(self.parse_mustache_with_recovery()))
         } else if self.looking_at("{") {
             Ok(FragmentStep::Node(match self.try_parse_declaration_tag() {
@@ -1745,12 +1762,22 @@ impl<'a> TemplateParser<'a> {
         }
     }
 
-    fn report_unclosed_eof(&mut self, message: impl Into<String>) {
+    /// Report markup that Svelte can't parse, as opposed to markup that parses
+    /// but that the compiler rejects.
+    fn report_syntax_error(&mut self, message: impl Into<String>) {
+        self.report_syntax_error_at(message, self.pos);
+    }
+
+    fn report_syntax_error_at(&mut self, message: impl Into<String>, position: usize) {
+        self.errors.push(super::syntax_error(message, position));
+    }
+
+    fn report_unclosed_eof(&mut self, message: impl Into<String>, start: usize) {
         if self.reported_unclosed_eof {
             return;
         }
         self.reported_unclosed_eof = true;
-        self.report_error(message);
+        self.report_syntax_error_at(message, start);
     }
 
     fn take_auto_closed_reason(&mut self, close_name: &str) -> Option<String> {
@@ -1772,7 +1799,7 @@ impl<'a> TemplateParser<'a> {
         }
         // Parse the malformed continuation's body in a recovery frame; its
         // nodes are discarded along with the returned `Fragment`.
-        let _ = self.parse_fragment_frame(FragmentFrame::recovery_block())?;
+        self.parse_fragment_frame(FragmentFrame::recovery_block())?;
         Ok(())
     }
 
@@ -2048,94 +2075,19 @@ impl<'a> TemplateParser<'a> {
     }
 
     fn skip_line_comment(&mut self) {
-        self.pos += 2;
-        while self.pos < self.source.len() && self.source.as_bytes()[self.pos] != b'\n' {
-            self.pos += 1;
-        }
+        self.pos = scanner::skip_line_comment(self.source, self.pos);
     }
 
     fn skip_block_comment(&mut self) {
-        self.pos += 2;
-        while self.pos + 1 < self.source.len() {
-            if self.source.as_bytes()[self.pos] == b'*'
-                && self.source.as_bytes()[self.pos + 1] == b'/'
-            {
-                self.pos += 2;
-                return;
-            }
-            self.pos += 1;
-        }
-        self.pos = self.source.len();
+        self.pos = scanner::skip_block_comment(self.source, self.pos);
     }
 
     fn skip_regex_literal(&mut self) {
-        self.pos += 1;
-        let mut in_char_class = false;
-        while self.pos < self.source.len() {
-            let ch = self.source.as_bytes()[self.pos];
-            if ch == b'\\' {
-                self.pos = (self.pos + 2).min(self.source.len());
-                continue;
-            }
-            if in_char_class {
-                if ch == b']' {
-                    in_char_class = false;
-                }
-                self.pos += 1;
-                continue;
-            }
-            match ch {
-                b'[' => {
-                    in_char_class = true;
-                    self.pos += 1;
-                }
-                b'/' => {
-                    self.pos += 1;
-                    while self.pos < self.source.len()
-                        && self.source.as_bytes()[self.pos].is_ascii_alphabetic()
-                    {
-                        self.pos += 1;
-                    }
-                    return;
-                }
-                b'\n' | b'\r' => return,
-                _ => self.pos += 1,
-            }
-        }
+        self.pos = scanner::skip_regex_literal(self.source, self.pos);
     }
 
     fn slash_starts_regex(&self, expr_start: usize) -> bool {
-        let bytes = self.source.as_bytes();
-        let mut i = self.pos;
-        while i > expr_start {
-            i -= 1;
-            let ch = bytes[i];
-            if ch.is_ascii_whitespace() {
-                continue;
-            }
-            return matches!(
-                ch,
-                b'(' | b'['
-                    | b'{'
-                    | b'='
-                    | b':'
-                    | b','
-                    | b';'
-                    | b'!'
-                    | b'?'
-                    | b'&'
-                    | b'|'
-                    | b'+'
-                    | b'-'
-                    | b'*'
-                    | b'%'
-                    | b'^'
-                    | b'~'
-                    | b'<'
-                    | b'>'
-            );
-        }
-        true
+        scanner::slash_starts_regex(self.source, expr_start, self.pos)
     }
 
     /// Skip a string literal (handles escaped quotes).
@@ -2438,7 +2390,7 @@ impl<'a> TemplateParser<'a> {
             // No > found — unclosed opening tag. Treat as self-closing. The
             // bracket offset falls back to the current position so the field
             // is still valid for length arithmetic.
-            self.report_error(format!("Unclosed <{name}> start tag"));
+            self.report_syntax_error_at(format!("Unclosed <{name}> start tag"), start as usize);
             (true, self.pos as u32)
         };
 
@@ -2491,7 +2443,7 @@ impl<'a> TemplateParser<'a> {
                     }
                 };
             if end_tag_span.is_none() {
-                self.report_unclosed_eof(format!("`<{name}>` was left open"));
+                self.report_unclosed_eof(format!("`<{name}>` was left open"), start as usize);
             }
             self.exit_element_context(context);
             self.report_svelte_special_element_content_diagnostics(&name, &children);
@@ -2697,7 +2649,6 @@ impl<'a> TemplateParser<'a> {
                 Attribute::Directive {
                     kind: DirectiveKind::Binding,
                     name: binding_name,
-                    value: _,
                     ..
                 } if uses_bind_target_rules => {
                     self.report_bind_directive_diagnostics(name, attributes, binding_name);
@@ -2706,12 +2657,10 @@ impl<'a> TemplateParser<'a> {
                     kind: DirectiveKind::StyleDirective,
                     modifiers,
                     ..
-                } if is_regular_or_svelte_element => {
-                    if modifiers.iter().any(|modifier| modifier != "important") {
-                        self.report_error(
-                            "`style:` directive can only use the `important` modifier",
-                        );
-                    }
+                } if is_regular_or_svelte_element
+                    && modifiers.iter().any(|modifier| modifier != "important") =>
+                {
+                    self.report_error("`style:` directive can only use the `important` modifier");
                 }
                 _ => {}
             }
@@ -2754,24 +2703,24 @@ impl<'a> TemplateParser<'a> {
             return;
         }
 
-        if let Some(valid_elements) = binding_valid_elements(binding_name) {
-            if !valid_elements.contains(&element_name) {
-                self.report_error(format!(
-                    "`bind:{binding_name}` can only be used with {}",
-                    html_tag_list(valid_elements)
-                ));
-                return;
-            }
+        if let Some(valid_elements) = binding_valid_elements(binding_name)
+            && !valid_elements.contains(&element_name)
+        {
+            self.report_error(format!(
+                "`bind:{binding_name}` can only be used with {}",
+                html_tag_list(valid_elements)
+            ));
+            return;
         }
 
-        if let Some(invalid_elements) = binding_invalid_elements(binding_name) {
-            if invalid_elements.contains(&element_name) {
-                self.report_error(format!(
+        if let Some(invalid_elements) = binding_invalid_elements(binding_name)
+            && invalid_elements.contains(&element_name)
+        {
+            self.report_error(format!(
                     "`bind:{binding_name}` is not a valid binding. Possible bindings for <{element_name}> are {}",
                     possible_bindings_for_element(element_name).join(", ")
                 ));
-                return;
-            }
+            return;
         }
 
         if binding_name == "offsetWidth" && is_svg_element_name(element_name) {
@@ -2785,16 +2734,13 @@ impl<'a> TemplateParser<'a> {
             self.report_input_binding_diagnostics(attributes, binding_name);
         }
 
-        if element_name == "select" && binding_name != "this" {
-            if let Some(Attribute::NormalAttribute { value, .. }) =
+        if element_name == "select"
+            && binding_name != "this"
+            && let Some(Attribute::NormalAttribute { value, .. }) =
                 find_normal_attribute(attributes, "multiple")
-            {
-                if !matches!(value, AttributeValue::True | AttributeValue::Static(_)) {
-                    self.report_error(
-                        "'multiple' attribute must be static if select uses two-way binding",
-                    );
-                }
-            }
+            && !matches!(value, AttributeValue::True | AttributeValue::Static(_))
+        {
+            self.report_error("'multiple' attribute must be static if select uses two-way binding");
         }
 
         if is_contenteditable_binding(binding_name) {
@@ -3033,7 +2979,10 @@ impl<'a> TemplateParser<'a> {
                     }
                 }
                 Attribute::NormalAttribute { .. } | Attribute::Spread { .. } => {}
-                Attribute::Directive { kind, .. } if matches!(kind, DirectiveKind::Let) => {}
+                Attribute::Directive {
+                    kind: DirectiveKind::Let,
+                    ..
+                } => {}
                 Attribute::Directive { .. } => {
                     self.report_error(
                         "`<slot>` can only receive attributes and (optionally) let directives",
@@ -3327,12 +3276,11 @@ impl<'a> TemplateParser<'a> {
         child: &str,
         ancestors: &[HtmlPlacementAncestor<'_>],
     ) {
-        if let Some(parent) = ancestors.first() {
-            if !parent.blocked_by_block {
-                if let Some(message) = html_tag_invalid_parent_message(child, parent.name) {
-                    self.report_error(node_invalid_placement_message(message));
-                }
-            }
+        if let Some(parent) = ancestors.first()
+            && !parent.blocked_by_block
+            && let Some(message) = html_tag_invalid_parent_message(child, parent.name)
+        {
+            self.report_error(node_invalid_placement_message(message));
         }
 
         for (index, ancestor) in ancestors.iter().enumerate().skip(1) {
@@ -3538,10 +3486,10 @@ impl<'a> TemplateParser<'a> {
         let mut usage = EventSyntaxUsage::default();
         collect_event_syntax_usage(nodes, &mut usage);
 
-        if usage.uses_event_attribute {
-            if let Some(name) = usage.first_event_directive_name {
-                self.report_error(mixed_event_handler_syntax_message(&name));
-            }
+        if usage.uses_event_attribute
+            && let Some(name) = usage.first_event_directive_name
+        {
+            self.report_error(mixed_event_handler_syntax_message(&name));
         }
     }
 
@@ -3762,7 +3710,7 @@ impl<'a> TemplateParser<'a> {
                 continue;
             };
 
-            if seen_slots.iter().any(|seen| *seen == slot_name) {
+            if seen_slots.contains(&slot_name) {
                 self.report_error(format!(
                     "Duplicate slot name '{slot_name}' in <{}>",
                     owner.name
@@ -4283,7 +4231,7 @@ impl<'a> TemplateParser<'a> {
                 if self.looking_at("}") {
                     self.pos += 1;
                 } else {
-                    self.report_error("Expected token }");
+                    self.report_syntax_error("Expected token }");
                 }
                 let mustache_span = Span::new(mustache_start, self.pos as u32);
 
@@ -4301,7 +4249,7 @@ impl<'a> TemplateParser<'a> {
         }
 
         if self.pos == value_start {
-            self.report_error("Expected attribute value");
+            self.report_syntax_error("Expected attribute value");
             return Ok(ParsedAttributeValue::new(
                 AttributeValue::Static(String::new()),
                 AttributeMeta {
@@ -4633,23 +4581,6 @@ impl<'a> TemplateParser<'a> {
 
 // ─── Utility functions ─────────────────────────────────────────────────────
 
-/// Return the byte length of the UTF-8 character starting at `byte`.
-/// Falls back to 1 for continuation bytes (should not happen in valid UTF-8).
-#[inline]
-fn utf8_char_len(byte: u8) -> usize {
-    if byte < 0xC0 {
-        1
-    }
-    // continuation byte — shouldn't be a start
-    else if byte < 0xE0 {
-        2
-    } else if byte < 0xF0 {
-        3
-    } else {
-        4
-    }
-}
-
 struct EachHeaderParts {
     expression: String,
     expression_span: Span,
@@ -4799,10 +4730,10 @@ fn each_header_context_rest(raw_header: &str) -> Option<&str> {
     let as_idx = scanner::find_top_level_spaced_word(trimmed, "as")?;
     let mut rest = trimmed[as_idx + "as".len()..].trim_start();
 
-    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as") {
-        if rest[..const_as_idx].trim() == "const" {
-            rest = rest[const_as_idx + "as".len()..].trim_start();
-        }
+    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as")
+        && rest[..const_as_idx].trim() == "const"
+    {
+        rest = rest[const_as_idx + "as".len()..].trim_start();
     }
 
     Some(rest)
@@ -4857,14 +4788,14 @@ fn parse_each_header(header_span: Span, raw_header: &str) -> EachHeaderParts {
 
     // Handle Svelte 5 `as const as context` by skipping the marker and using
     // the second `as` as the actual context boundary.
-    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as") {
-        if rest[..const_as_idx].trim() == "const" {
-            rest_start += const_as_idx + "as".len();
-            rest = &raw_header[rest_start..rest_limit];
-            let leading = rest.len() - rest.trim_start().len();
-            rest_start += leading;
-            rest = &raw_header[rest_start..rest_limit];
-        }
+    if let Some(const_as_idx) = scanner::find_top_level_spaced_word(rest, "as")
+        && rest[..const_as_idx].trim() == "const"
+    {
+        rest_start += const_as_idx + "as".len();
+        rest = &raw_header[rest_start..rest_limit];
+        let leading = rest.len() - rest.trim_start().len();
+        rest_start += leading;
+        rest = &raw_header[rest_start..rest_limit];
     }
 
     let (rest_without_key_start, rest_without_key_end, key, key_span) =
@@ -5858,9 +5789,9 @@ fn possible_bindings_for_element(element_name: &str) -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|binding| {
-            binding_valid_elements(binding).map_or(true, |valid| valid.contains(&element_name))
+            binding_valid_elements(binding).is_none_or(|valid| valid.contains(&element_name))
                 && binding_invalid_elements(binding)
-                    .map_or(true, |invalid| !invalid.contains(&element_name))
+                    .is_none_or(|invalid| !invalid.contains(&element_name))
         })
         .collect::<Vec<_>>();
     bindings.sort_unstable();
@@ -5872,7 +5803,7 @@ fn binding_name_suggestion(name: &str, element_name: &str) -> Option<&'static st
         .iter()
         .copied()
         .filter(|binding| {
-            binding_valid_elements(binding).map_or(true, |valid| valid.contains(&element_name))
+            binding_valid_elements(binding).is_none_or(|valid| valid.contains(&element_name))
         })
         .filter_map(|binding| {
             let score = levenshtein_similarity(name, binding);
@@ -6437,10 +6368,10 @@ impl<'a> oxc::ast_visit::Visit<'a> for SlotsIdentifierVisitor {
 
 fn collect_event_syntax_usage(nodes: &[TemplateNode<'_>], usage: &mut EventSyntaxUsage) {
     walk_template_nodes(nodes, &mut |node| {
-        if let TemplateNode::Element(element) = node {
-            if uses_new_and_old_event_syntax_rules(&element.name) {
-                collect_element_event_syntax_usage(&element.attributes, usage);
-            }
+        if let TemplateNode::Element(element) = node
+            && uses_new_and_old_event_syntax_rules(&element.name)
+        {
+            collect_element_event_syntax_usage(&element.attributes, usage);
         }
     });
 }
@@ -7038,13 +6969,12 @@ fn html_tag_invalid_ancestor_message(
         return None;
     }
 
-    if let Some(reset_by) = html_reset_by(ancestor) {
-        if ancestors[..ancestor_index]
+    if let Some(reset_by) = html_reset_by(ancestor)
+        && ancestors[..ancestor_index]
             .iter()
             .any(|candidate| candidate.name.contains('-') || reset_by.contains(&candidate.name))
-        {
-            return None;
-        }
+    {
+        return None;
     }
 
     Some(format!(
@@ -7447,9 +7377,7 @@ fn should_implicitly_close(parent: &str, child: &str) -> bool {
         child_is("optgroup")
     } else if parent_is("option") {
         child_is_any(&["option", "optgroup"])
-    } else if parent_is("thead") {
-        child_is_any(&["tbody", "tfoot"])
-    } else if parent_is("tbody") {
+    } else if parent_is("thead") || parent_is("tbody") {
         child_is_any(&["tbody", "tfoot"])
     } else if parent_is("tfoot") {
         child_is("tbody")

@@ -23,225 +23,250 @@
 //! Rule options: ["error", { ...options }]
 
 use crate::linter::RuleConfig;
-use serde_json::Value;
-use std::collections::HashMap;
-use std::path::Path;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+pub const CONFIG_FILE_NAME: &str = "svelint.config.json";
+
+/// Why a config can't be used.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("could not read {}: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("invalid config {}: {source}", path.display())]
+    InFile {
+        path: PathBuf,
+        source: Box<ConfigError>,
+    },
+    #[error("invalid JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error(
+        "invalid severity {value} for rule `{rule}`: expected \"off\", \"warn\", \"error\", 0, 1 or 2"
+    )]
+    Severity { rule: String, value: Value },
+}
+
+/// How a rule's findings are reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Off,
+    Warn,
+    Error,
+}
+
+impl Severity {
+    fn from_json(value: &Value) -> Option<Self> {
+        match value {
+            Value::String(s) => match s.as_str() {
+                "off" | "0" => Some(Self::Off),
+                "warn" | "1" => Some(Self::Warn),
+                "error" | "2" => Some(Self::Error),
+                _ => None,
+            },
+            Value::Number(n) => match n.as_u64()? {
+                0 => Some(Self::Off),
+                1 => Some(Self::Warn),
+                2 => Some(Self::Error),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The name used in a config.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
 
 /// Parsed svelint configuration.
 #[derive(Debug, Clone, Default)]
 pub struct SvelintConfig {
-    /// Rule name → (enabled, severity, options)
     pub rules: HashMap<String, RuleEntry>,
     /// Global settings (e.g. svelte.kit.files.routes)
     pub settings: Option<Value>,
     /// Glob patterns for custom JS rule files (e.g. `["./rules/*.js"]`)
     pub custom_rules: Vec<String>,
+    /// Top-level keys that mean nothing to svelint, most likely typos.
+    pub unknown_keys: Vec<String>,
 }
 
 /// A single rule's configuration.
 #[derive(Debug, Clone)]
 pub struct RuleEntry {
-    /// "off", "warn", or "error"
-    pub severity: String,
+    pub severity: Severity,
     /// Rule-specific options (if any)
     pub options: Option<Value>,
 }
 
-impl RuleEntry {
-    pub fn is_off(&self) -> bool {
-        self.severity == "off" || self.severity == "0"
-    }
+/// The config file as written.
+#[derive(Deserialize)]
+struct RawConfig {
+    #[serde(default)]
+    rules: BTreeMap<String, Value>,
+    settings: Option<Value>,
+    #[serde(default, rename = "customRules")]
+    custom_rules: Vec<String>,
+    #[serde(rename = "$schema")]
+    _schema: Option<Value>,
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
 }
 
 impl SvelintConfig {
-    /// Load the nearest Svelint config walking up from `start_dir`.
-    /// Prefer `svelint.config.json` over the legacy name in the same directory.
-    /// Returns the default config when there is none, and an error when the file
-    /// can't be read or parsed.
-    pub fn load(start_dir: &Path) -> Result<Self, String> {
+    /// Load the nearest config walking up from `start_dir`, or the default config
+    /// when there is none.
+    pub fn load(start_dir: &Path) -> Result<Self, ConfigError> {
         let start_dir = start_dir
             .canonicalize()
             .unwrap_or_else(|_| start_dir.to_path_buf());
-        let Some(path) = start_dir
+        start_dir
             .ancestors()
-            .flat_map(|dir| {
-                ["svelint.config.json", "svelint.config.json"].map(|filename| dir.join(filename))
-            })
+            .map(|dir| dir.join(CONFIG_FILE_NAME))
             .find(|path| path.is_file())
-        else {
-            return Ok(Self::default());
-        };
-        std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|content| Self::parse(&content))
-            .map_err(|e| format!("Error reading config {}: {e}", path.display()))
+            .map_or_else(|| Ok(Self::default()), |path| Self::read(&path))
+    }
+
+    /// Read the config file at `path`.
+    pub fn read(path: &Path) -> Result<Self, ConfigError> {
+        let content = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::parse(&content).map_err(|source| ConfigError::InFile {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })
     }
 
     /// Parse config from a JSON string.
-    pub fn parse(json_str: &str) -> Result<Self, String> {
-        let value: Value =
-            serde_json::from_str(json_str).map_err(|e| format!("Invalid JSON: {}", e))?;
-
-        let mut config = Self::default();
-
-        // Parse rules
-        if let Some(rules_obj) = value.get("rules").and_then(|v| v.as_object()) {
-            for (name, val) in rules_obj {
-                let entry = parse_rule_entry(val);
-                config.rules.insert(name.clone(), entry);
-            }
-        }
-
-        // Parse settings
-        config.settings = value.get("settings").cloned();
-
-        // Parse customRules
-        if let Some(arr) = value.get("customRules").and_then(|v| v.as_array()) {
-            config.custom_rules = arr
-                .iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect();
-        }
-
-        Ok(config)
+    pub fn parse(json_str: &str) -> Result<Self, ConfigError> {
+        let raw: RawConfig = serde_json::from_str(json_str)?;
+        let rules = raw
+            .rules
+            .into_iter()
+            .map(|(name, value)| {
+                let entry = parse_rule_entry(&name, &value)?;
+                Ok((name, entry))
+            })
+            .collect::<Result<_, ConfigError>>()?;
+        Ok(Self {
+            rules,
+            settings: raw.settings,
+            custom_rules: raw.custom_rules,
+            unknown_keys: raw.unknown.into_keys().collect(),
+        })
     }
 
     /// Get the RuleConfig for a specific rule name.
     pub fn rule_config(&self, rule_name: &str) -> RuleConfig {
-        if let Some(entry) = self.rules.get(rule_name) {
-            RuleConfig {
-                options: entry.options.clone(),
-                settings: self.settings.clone(),
-            }
-        } else {
-            RuleConfig {
-                options: None,
-                settings: self.settings.clone(),
-            }
+        RuleConfig {
+            options: self
+                .rules
+                .get(rule_name)
+                .and_then(|entry| entry.options.clone()),
+            settings: self.settings.clone(),
         }
     }
 
     /// Check if a rule is explicitly disabled.
     pub fn is_rule_off(&self, rule_name: &str) -> bool {
-        self.rules.get(rule_name).is_some_and(|e| e.is_off())
+        self.severity(rule_name) == Some(Severity::Off)
     }
 
     /// Check if a rule is explicitly enabled.
     pub fn is_rule_on(&self, rule_name: &str) -> bool {
-        self.rules.get(rule_name).is_some_and(|e| !e.is_off())
+        self.severity(rule_name)
+            .is_some_and(|severity| severity != Severity::Off)
+    }
+
+    /// The severity the config sets for a rule, if any.
+    pub fn severity(&self, rule_name: &str) -> Option<Severity> {
+        self.rules.get(rule_name).map(|entry| entry.severity)
     }
 
     /// Convert from an ESLint-style config (flat or legacy).
-    pub fn from_eslint(json_str: &str) -> Result<Self, String> {
-        let value: Value =
-            serde_json::from_str(json_str).map_err(|e| format!("Invalid JSON: {}", e))?;
-
+    pub fn from_eslint(json_str: &str) -> Result<Self, ConfigError> {
+        let value: Value = serde_json::from_str(json_str)?;
         let mut config = Self::default();
-
-        // Handle flat config array: [{ rules: {...} }, ...]
-        if let Some(arr) = value.as_array() {
-            for item in arr {
-                merge_eslint_object(item, &mut config);
-            }
-        } else {
-            // Legacy .eslintrc object
-            merge_eslint_object(&value, &mut config);
+        // A flat config is an array of objects, a legacy `.eslintrc` a single one.
+        let objects = value
+            .as_array()
+            .map_or(std::slice::from_ref(&value), Vec::as_slice);
+        for object in objects {
+            merge_eslint_object(object, &mut config)?;
         }
-
         Ok(config)
     }
 
     /// Serialize to svelint.config.json format.
     pub fn to_json(&self) -> String {
-        let mut obj = serde_json::Map::new();
-
+        let mut obj = Map::new();
         if !self.rules.is_empty() {
-            let mut rules = serde_json::Map::new();
-            let mut sorted_rules: Vec<_> = self.rules.iter().collect();
-            sorted_rules.sort_by(|(a, _), (b, _)| a.cmp(b));
-            for (name, entry) in sorted_rules {
-                let val = if let Some(opts) = &entry.options {
-                    let mut arr = vec![Value::String(entry.severity.clone())];
-                    if let Some(opts) = opts.as_array() {
-                        arr.extend(opts.iter().cloned());
-                    } else {
-                        arr.push(opts.clone());
-                    }
-                    Value::Array(arr)
-                } else {
-                    Value::String(entry.severity.clone())
-                };
-                rules.insert(name.clone(), val);
-            }
+            // Sorted, so that the output is stable.
+            let sorted: BTreeMap<_, _> = self.rules.iter().collect();
+            let rules = sorted
+                .into_iter()
+                .map(|(name, entry)| (name.clone(), entry.to_json()))
+                .collect();
             obj.insert("rules".to_string(), Value::Object(rules));
         }
-
         if let Some(settings) = &self.settings {
             obj.insert("settings".to_string(), settings.clone());
         }
-
-        serde_json::to_string_pretty(&Value::Object(obj)).unwrap_or_default()
+        format!("{:#}", Value::Object(obj))
     }
 }
 
-fn parse_rule_entry(val: &Value) -> RuleEntry {
-    match val {
-        // "off" | "warn" | "error"
-        Value::String(s) => RuleEntry {
-            severity: normalize_severity(s),
-            options: None,
-        },
-        // 0 | 1 | 2
-        Value::Number(n) => RuleEntry {
-            severity: match n.as_u64() {
-                Some(0) => "off".to_string(),
-                Some(1) => "warn".to_string(),
-                _ => "error".to_string(),
-            },
-            options: None,
-        },
-        // ["error", option1, option2, ...]
-        Value::Array(arr) => {
-            let severity = arr
-                .first()
-                .map(|v| match v {
-                    Value::String(s) => normalize_severity(s),
-                    Value::Number(n) => match n.as_u64() {
-                        Some(0) => "off".to_string(),
-                        Some(1) => "warn".to_string(),
-                        _ => "error".to_string(),
-                    },
-                    _ => "error".to_string(),
-                })
-                .unwrap_or_else(|| "error".to_string());
-            let options = if arr.len() > 1 {
-                Some(Value::Array(arr.iter().skip(1).cloned().collect()))
-            } else {
-                None
-            };
-            RuleEntry { severity, options }
+impl RuleEntry {
+    fn to_json(&self) -> Value {
+        let severity = Value::from(self.severity.as_str());
+        match &self.options {
+            None => severity,
+            Some(Value::Array(options)) => {
+                Value::Array(std::iter::once(severity).chain(options.clone()).collect())
+            }
+            Some(options) => Value::Array(vec![severity, options.clone()]),
         }
-        _ => RuleEntry {
-            severity: "error".to_string(),
-            options: None,
+    }
+}
+
+/// Parse `"error"`, `2` or `["error", option1, option2, ...]`.
+fn parse_rule_entry(rule: &str, value: &Value) -> Result<RuleEntry, ConfigError> {
+    let (severity, options) = match value {
+        Value::Array(items) => match items.split_first() {
+            Some((severity, options)) => (severity, options),
+            None => (value, [].as_slice()),
         },
-    }
+        _ => (value, [].as_slice()),
+    };
+    Ok(RuleEntry {
+        severity: Severity::from_json(severity).ok_or_else(|| ConfigError::Severity {
+            rule: rule.to_string(),
+            value: severity.clone(),
+        })?,
+        options: (!options.is_empty()).then(|| Value::Array(options.to_vec())),
+    })
 }
 
-fn normalize_severity(s: &str) -> String {
-    match s {
-        "0" | "off" => "off".to_string(),
-        "1" | "warn" => "warn".to_string(),
-        _ => "error".to_string(),
-    }
-}
-
-fn merge_eslint_object(obj: &Value, config: &mut SvelintConfig) {
+fn merge_eslint_object(obj: &Value, config: &mut SvelintConfig) -> Result<(), ConfigError> {
     // Extract rules — only keep svelte/* rules
     if let Some(rules) = obj.get("rules").and_then(|v| v.as_object()) {
         for (name, val) in rules {
             if name.starts_with("svelte/") {
-                config.rules.insert(name.clone(), parse_rule_entry(val));
+                config
+                    .rules
+                    .insert(name.clone(), parse_rule_entry(name, val)?);
             }
         }
     }
@@ -264,10 +289,11 @@ fn merge_eslint_object(obj: &Value, config: &mut SvelintConfig) {
                         .any(|f| f.as_str().is_some_and(|s| s.contains(".svelte")))
                 });
             if applies_to_svelte {
-                merge_eslint_object(override_obj, config);
+                merge_eslint_object(override_obj, config)?;
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -278,7 +304,10 @@ mod tests {
     fn test_parse_simple() {
         let json = r#"{ "rules": { "svelte/no-at-html-tags": "error" } }"#;
         let config = SvelintConfig::parse(json).unwrap();
-        assert_eq!(config.rules["svelte/no-at-html-tags"].severity, "error");
+        assert_eq!(
+            config.rules["svelte/no-at-html-tags"].severity,
+            Severity::Error
+        );
         assert!(!config.is_rule_off("svelte/no-at-html-tags"));
     }
 
@@ -287,7 +316,7 @@ mod tests {
         let json = r#"{ "rules": { "svelte/button-has-type": ["warn", { "button": false }] } }"#;
         let config = SvelintConfig::parse(json).unwrap();
         let entry = &config.rules["svelte/button-has-type"];
-        assert_eq!(entry.severity, "warn");
+        assert_eq!(entry.severity, Severity::Warn);
         assert!(entry.options.is_some());
         assert_eq!(
             config.rule_config("svelte/button-has-type").options,
@@ -310,6 +339,33 @@ mod tests {
         let json = r#"{ "rules": { "svelte/no-inline-styles": "off" } }"#;
         let config = SvelintConfig::parse(json).unwrap();
         assert!(config.is_rule_off("svelte/no-inline-styles"));
+    }
+
+    #[test]
+    fn rejects_what_is_not_a_severity() {
+        for value in [r#""wran""#, "3", "-1", "null", "[]", r#"["eror"]"#] {
+            let error =
+                SvelintConfig::parse(&format!(r#"{{ "rules": {{ "svelte/x": {value} }} }}"#))
+                    .unwrap_err();
+            assert!(matches!(error, ConfigError::Severity { .. }), "{value}");
+            assert!(error.to_string().contains("svelte/x"), "{error}");
+        }
+        for value in [r#""0""#, "1", r#"["2"]"#] {
+            SvelintConfig::parse(&format!(r#"{{ "rules": {{ "svelte/x": {value} }} }}"#)).unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_keys_of_the_wrong_type() {
+        for json in [r#"{ "rules": [] }"#, r#"{ "customRules": "./x.js" }"#, "3"] {
+            assert!(SvelintConfig::parse(json).is_err(), "{json}");
+        }
+    }
+
+    #[test]
+    fn collects_unknown_keys() {
+        let config = SvelintConfig::parse(r#"{ "$schema": "x", "rulez": {}, "settings": {} }"#);
+        assert_eq!(config.unwrap().unknown_keys, ["rulez"]);
     }
 
     #[test]

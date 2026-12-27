@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use svelint::linter::{LintDiagnostic, Linter, RuleConfig, apply_fixes};
+use svelint::linter::{LintDiagnostic, Linter, RuleConfig, RuleOptions, apply_fixes};
 
 const ROOT: &str = "fixtures/linter";
 const GAPS_FILE: &str = "fixtures/parity-gaps.txt";
@@ -123,15 +123,7 @@ fn load_config(input: &Path) -> RuleConfig {
 fn lint(linter: &Linter, rule: &str, source: &str, path: &Path) -> Vec<LintDiagnostic> {
     let config = load_config(path);
     let path = path.to_string_lossy();
-    let mut diagnostics = if path.ends_with(".svelte") {
-        let alloc = oxc::allocator::Allocator::default();
-        let parsed = svelint::parser::parse(source, &alloc);
-        linter.lint_with_config_and_path(&parsed.ast, source, config, &path)
-    } else if path.ends_with(".svelte.js") || path.ends_with(".svelte.ts") {
-        linter.lint_svelte_script_with_config_and_path(source, path.ends_with(".ts"), config, &path)
-    } else {
-        linter.lint_script_with_config_and_path(source, config, &path)
-    };
+    let mut diagnostics = linter.lint(&path, source, &RuleOptions::Fixed(config));
     let rule_name = format!("svelte/{rule}");
     diagnostics.retain(|d| d.rule_name == rule_name);
     diagnostics

@@ -60,22 +60,6 @@ fn config_enables_rules_outside_the_recommended_set() {
 }
 
 #[test]
-fn config_accepts_the_legacy_filename_and_prefers_the_new_name() {
-    let config = r#"{ "rules": { "svelte/button-has-type": "error" } }"#;
-    let project = Project::new(
-        "legacy-config",
-        &[("A.svelte", BUTTON), ("svelint.config.json", config)],
-    );
-    assert_eq!(
-        rules(&project.lint(&["--json"])),
-        ["svelte/button-has-type"]
-    );
-
-    std::fs::write(project.0.join("svelint.config.json"), "{}").unwrap();
-    assert!(rules(&project.lint(&["--json"])).is_empty());
-}
-
-#[test]
 fn broken_config_is_an_error() {
     let project = Project::new(
         "config-broken",
@@ -149,10 +133,6 @@ fn directive_comments_suppress_rules() {
         ),
         (
             "svelint-next-line",
-            "<!-- svelint-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
-        ),
-        (
-            "legacy-next-line",
             "<!-- svelint-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
         ),
         (
@@ -471,6 +451,177 @@ fn prop_types_are_followed_through_local_aliases() {
             "{source}: {found:?}"
         );
     }
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn directives_are_found_after_a_url() {
+    let source = "<script>\n\tlet a = $state(1);\n\t$inspect(a, 'http://x'); // eslint-disable-line svelte/no-inspect\n\t$inspect(a, 'http://x');\n</script>\n";
+    let found = lint_with("directive-url", "svelte/no-inspect", source);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["line"], 4);
+}
+
+#[test]
+fn directive_positions_survive_windows_line_endings() {
+    let source = "<p>1</p>\n<p>2</p>\n<p>3</p>\n<!-- svelte-ignore no-at-html-tags -->\n<p>4</p>\n";
+    let rule = "svelte/no-unused-svelte-ignore";
+    let unix = lint_with("ignore-lf", rule, source);
+    let windows = lint_with("ignore-crlf", rule, &source.replace('\n', "\r\n"));
+    for found in [unix, windows] {
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (&found[0]["line"], &found[0]["column"]),
+            (&4.into(), &1.into())
+        );
+    }
+}
+
+#[test]
+fn quiet_shows_errors_and_hides_warnings() {
+    let config =
+        r#"{ "rules": { "svelte/button-has-type": "error", "svelte/no-at-html-tags": "warn" } }"#;
+    let project = Project::new(
+        "quiet",
+        &[
+            ("A.svelte", "<button>hi</button>\n{@html x}\n"),
+            ("svelint.config.json", config),
+        ],
+    );
+    let text = stderr(&project.lint(&["--quiet"]));
+    assert!(text.contains("svelte/button-has-type"), "{text}");
+    assert!(!text.contains("svelte/no-at-html-tags"), "{text}");
+    assert!(text.contains("1 error(s) and 1 warning(s)"), "{text}");
+    assert_eq!(
+        rules(&project.lint(&["--quiet", "--json"])),
+        ["svelte/button-has-type"]
+    );
+}
+
+#[test]
+fn files_that_cannot_be_linted_fail_the_run() {
+    let project = Project::new("unreadable", &[("A.svelte", "<p>fine</p>\n")]);
+    assert_eq!(project.lint(&[]).status.code(), Some(0));
+
+    let missing = project.0.join("missing.svelte");
+    let output = project.lint(&[missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("missing.svelte"));
+
+    std::fs::write(project.0.join("B.svelte"), b"\xff\xfe").unwrap();
+    let output = project.lint(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("B.svelte"));
+}
+
+#[test]
+fn syntax_errors_are_reported_at_their_position() {
+    for (name, source, line, column) in [
+        ("unclosed-block", "<p>a</p>\n{#if x}<b>c</b>\n", 2, 1),
+        ("unclosed-element", "<p>a</p>\n  <div>\n", 2, 3),
+        ("stray-close", "<p>a</p>\n</div>\n", 2, 1),
+        ("script", "<script>\n\tlet a = ;\n</script>\n", 2, 10),
+        (
+            "typescript",
+            "<script lang=\"ts\">\n\tlet a: = 1;\n</script>\n",
+            2,
+            9,
+        ),
+    ] {
+        let project = Project::new(&format!("syntax-{name}"), &[("A.svelte", source)]);
+        let output = project.lint(&["--json", "--fix", "--all-rules"]);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json.as_array().unwrap().len(), 1, "{json}");
+        assert_eq!(json[0]["rule"], "syntax-error");
+        assert_eq!(
+            (&json[0]["line"], &json[0]["column"]),
+            (&line.into(), &column.into()),
+            "{json}"
+        );
+        assert_eq!(project.read("A.svelte"), source, "nothing is fixed");
+    }
+}
+
+#[test]
+fn doctype_is_not_an_unclosed_element() {
+    let project = Project::new("doctype", &[("A.svelte", "<!DOCTYPE html>\n<p>a</p>\n")]);
+    assert_eq!(project.lint(&[]).status.code(), Some(0));
+}
+
+#[test]
+fn other_script_languages_are_not_syntax_errors() {
+    let source = "<script lang=\"coffee\">\nx = -> 1\n</script>\n";
+    let project = Project::new(
+        "coffee",
+        &[("A.svelte", source), ("b.js", "let a = <p/>;\n")],
+    );
+    assert_eq!(project.lint(&[]).status.code(), Some(0));
+}
+
+#[test]
+fn config_mistakes_are_pointed_out() {
+    let severity = r#"{ "rules": { "svelte/button-has-type": "wran" } }"#;
+    let project = Project::new(
+        "config-mistakes",
+        &[("A.svelte", BUTTON), ("svelint.config.json", severity)],
+    );
+    let output = project.lint(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("wran"));
+
+    let names = r#"{ "rulez": {}, "rules": { "svelte/buton": "error" } }"#;
+    std::fs::write(project.0.join("svelint.config.json"), names).unwrap();
+    let output = project.lint(&[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("`rulez`"));
+    assert!(stderr(&output).contains("`svelte/buton`"));
+}
+
+#[test]
+fn custom_rules_are_never_silently_ignored() {
+    let config = r#"{ "customRules": ["./missing.js"] }"#;
+    let project = Project::new(
+        "custom-rules",
+        &[("A.svelte", BUTTON), ("svelint.config.json", config)],
+    );
+    let output = project.lint(&[]);
+    if cfg!(feature = "custom-rules") {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).contains("missing.js"));
+    } else {
+        assert!(stderr(&output).contains("customRules"));
+    }
+}
+
+#[test]
+fn migrate_suggests_a_command_that_exists() {
+    let project = Project::new(
+        "migrate",
+        &[("eslint.config.js", "'svelte/no-at-html-tags': 'error',\n")],
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_svelint"))
+        .arg("migrate")
+        .arg(project.0.join("eslint.config.js"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(stderr(&output).contains("svelint migrate "));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("svelte/no-at-html-tags"));
+}
+
+#[test]
+fn unknown_ast_formats_are_rejected() {
+    let project = Project::new("ast-format", &[("A.svelte", BUTTON)]);
+    let output = Command::new(env!("CARGO_BIN_EXE_svelint"))
+        .args(["parse", "--format", "modrn"])
+        .arg(project.0.join("A.svelte"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
 }
 
 #[test]

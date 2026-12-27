@@ -14,11 +14,10 @@ pub(crate) struct SvelteToken<'a> {
 
 #[derive(Debug, Clone)]
 pub(crate) enum TokenKind<'a> {
-    Text(&'a str),
-    HtmlComment(&'a str),
+    Text,
+    HtmlComment,
     StartTag {
         name: &'a str,
-        attrs: &'a str,
         self_closing: bool,
     },
     EndTag {
@@ -32,17 +31,11 @@ pub(crate) enum TokenKind<'a> {
         content_span: Span,
         closed: bool,
     },
-    Mustache {
-        expression: &'a str,
-    },
+    Mustache,
     BlockStart {
         keyword: &'a str,
-        expression: &'a str,
     },
-    BlockContinuation {
-        keyword: &'a str,
-        expression: &'a str,
-    },
+    BlockContinuation,
     BlockEnd {
         keyword: &'a str,
     },
@@ -93,7 +86,7 @@ impl<'a> Iterator for SvelteScanner<'a> {
                 .unwrap_or(self.source.len());
             self.pos = (end + 3).min(self.source.len());
             return Some(SvelteToken {
-                kind: TokenKind::HtmlComment(&self.source[content_start..end]),
+                kind: TokenKind::HtmlComment,
                 span: Span::new(start as u32, self.pos as u32),
             });
         }
@@ -117,7 +110,7 @@ impl<'a> Iterator for SvelteScanner<'a> {
             if name_start == name_end {
                 self.pos += 1;
                 return Some(SvelteToken {
-                    kind: TokenKind::Text(&self.source[start..self.pos]),
+                    kind: TokenKind::Text,
                     span: Span::new(start as u32, self.pos as u32),
                 });
             }
@@ -149,11 +142,7 @@ impl<'a> Iterator for SvelteScanner<'a> {
 
             self.pos = (tag_end + 1).min(self.source.len());
             return Some(SvelteToken {
-                kind: TokenKind::StartTag {
-                    name,
-                    attrs,
-                    self_closing,
-                },
+                kind: TokenKind::StartTag { name, self_closing },
                 span: Span::new(start as u32, self.pos as u32),
             });
         }
@@ -170,17 +159,10 @@ impl<'a> Iterator for SvelteScanner<'a> {
                 let keyword = &self.source[prefix_end..keyword_end];
                 expression_start = keyword_end;
                 let expression_end = find_expression_end(self.source, expression_start);
-                let expression = &self.source[expression_start..expression_end];
                 self.pos = (expression_end + 1).min(self.source.len());
                 match self.source.as_bytes()[start + 1] {
-                    b'#' | b'@' => TokenKind::BlockStart {
-                        keyword,
-                        expression,
-                    },
-                    b':' => TokenKind::BlockContinuation {
-                        keyword,
-                        expression,
-                    },
+                    b'#' | b'@' => TokenKind::BlockStart { keyword },
+                    b':' => TokenKind::BlockContinuation,
                     b'/' => TokenKind::BlockEnd { keyword },
                     _ => unreachable!(),
                 }
@@ -188,9 +170,7 @@ impl<'a> Iterator for SvelteScanner<'a> {
                 expression_start = start + 1;
                 let expression_end = find_expression_end(self.source, expression_start);
                 self.pos = (expression_end + 1).min(self.source.len());
-                TokenKind::Mustache {
-                    expression: &self.source[expression_start..expression_end],
-                }
+                TokenKind::Mustache
             };
 
             return Some(SvelteToken {
@@ -209,7 +189,7 @@ impl<'a> Iterator for SvelteScanner<'a> {
         }
         self.pos = end;
         Some(SvelteToken {
-            kind: TokenKind::Text(&self.source[start..end]),
+            kind: TokenKind::Text,
             span: Span::new(start as u32, end as u32),
         })
     }
@@ -472,7 +452,7 @@ pub(crate) fn is_html_void_element(name: &str) -> bool {
         "meta", "param", "source", "track", "wbr",
     ];
 
-    VOID_ELEMENTS.contains(&name)
+    VOID_ELEMENTS.contains(&name) || name.eq_ignore_ascii_case("!doctype")
 }
 
 fn has_spaced_word_boundary(source: &str, start: usize, word_len: usize) -> bool {
@@ -511,7 +491,7 @@ fn skip_string_literal(source: &str, mut pos: usize, quote: u8) -> usize {
     source.len()
 }
 
-fn skip_line_comment(source: &str, mut pos: usize) -> usize {
+pub(super) fn skip_line_comment(source: &str, mut pos: usize) -> usize {
     pos += 2;
     while pos < source.len() && source.as_bytes()[pos] != b'\n' {
         pos += 1;
@@ -519,7 +499,7 @@ fn skip_line_comment(source: &str, mut pos: usize) -> usize {
     pos
 }
 
-fn skip_block_comment(source: &str, mut pos: usize) -> usize {
+pub(super) fn skip_block_comment(source: &str, mut pos: usize) -> usize {
     pos += 2;
     while pos + 1 < source.len() {
         if source.as_bytes()[pos] == b'*' && source.as_bytes()[pos + 1] == b'/' {
@@ -530,7 +510,7 @@ fn skip_block_comment(source: &str, mut pos: usize) -> usize {
     source.len()
 }
 
-fn skip_regex_literal(source: &str, mut pos: usize) -> usize {
+pub(super) fn skip_regex_literal(source: &str, mut pos: usize) -> usize {
     pos += 1;
     let mut in_char_class = false;
     while pos < source.len() {
@@ -565,7 +545,7 @@ fn skip_regex_literal(source: &str, mut pos: usize) -> usize {
     pos
 }
 
-fn slash_starts_regex(source: &str, expr_start: usize, pos: usize) -> bool {
+pub(super) fn slash_starts_regex(source: &str, expr_start: usize, pos: usize) -> bool {
     let bytes = source.as_bytes();
     let mut i = pos;
     while i > expr_start {
@@ -600,7 +580,7 @@ fn slash_starts_regex(source: &str, expr_start: usize, pos: usize) -> bool {
 }
 
 #[inline]
-fn utf8_char_len(byte: u8) -> usize {
+pub(super) fn utf8_char_len(byte: u8) -> usize {
     if byte < 0xC0 {
         1
     } else if byte < 0xE0 {

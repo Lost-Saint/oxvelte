@@ -1,8 +1,15 @@
-use svelint::{linter, parser};
-
-use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use clap::{Parser, Subcommand, ValueEnum};
+use rayon::prelude::*;
+use std::collections::HashSet;
+use std::error::Error;
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
+use svelint::config::{CONFIG_FILE_NAME, Severity, SvelintConfig};
+use svelint::line_index::LineIndex;
+use svelint::linter::{self, LintDiagnostic, Linter, RuleOptions, SYNTAX_ERROR};
+use svelint::parser;
 
 #[derive(Parser)]
 #[command(
@@ -18,34 +25,16 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the linter on Svelte files.
-    Lint {
-        #[arg(required = true)]
-        paths: Vec<PathBuf>,
-        /// Path to an svelint.config.json file.
-        #[arg(long)]
-        config: Option<PathBuf>,
-        /// Run all rules instead of just recommended ones.
-        #[arg(long)]
-        all_rules: bool,
-        /// Auto-fix problems (where supported).
-        #[arg(long)]
-        fix: bool,
-        /// Output results as JSON.
-        #[arg(long)]
-        json: bool,
-        /// Suppress warnings, only show errors.
-        #[arg(long, short)]
-        quiet: bool,
-    },
+    Lint(LintArgs),
     /// Parse a Svelte file and dump the AST as JSON.
     Parse {
         file: PathBuf,
         /// Pretty-print the JSON output.
         #[arg(long, short)]
         pretty: bool,
-        /// Output format: "legacy" (Svelte 4) or "modern" (Svelte 5).
-        #[arg(long, default_value = "legacy")]
-        format: String,
+        /// Which version of Svelte's AST to print.
+        #[arg(long, value_enum, default_value_t = AstFormat::Legacy)]
+        format: AstFormat,
     },
     /// Parse + lint (alias for lint).
     Check {
@@ -64,26 +53,57 @@ enum Command {
     },
 }
 
+#[derive(clap::Args, Default)]
+struct LintArgs {
+    #[arg(required = true)]
+    paths: Vec<PathBuf>,
+    /// Path to an svelint.config.json file.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Run all rules instead of just recommended ones.
+    #[arg(long)]
+    all_rules: bool,
+    /// Auto-fix problems (where supported).
+    #[arg(long)]
+    fix: bool,
+    /// Output results as JSON.
+    #[arg(long)]
+    json: bool,
+    /// Suppress warnings, only show errors.
+    #[arg(long, short)]
+    quiet: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AstFormat {
+    /// The Svelte 4 AST.
+    Legacy,
+    /// The Svelte 5 AST.
+    Modern,
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match cli.command {
-        Command::Lint {
+    let result = match Cli::parse().command {
+        Command::Lint(args) => cmd_lint(&args),
+        Command::Check { paths } => cmd_lint(&LintArgs {
             paths,
-            config,
-            all_rules,
-            fix,
-            json,
-            quiet,
-        } => cmd_lint(&paths, config.as_ref(), all_rules, fix, json, quiet),
+            ..LintArgs::default()
+        }),
         Command::Parse {
             file,
             pretty,
             format,
-        } => cmd_parse(&file, pretty, &format),
-        Command::Check { paths } => cmd_lint(&paths, None, false, false, false, false),
-        Command::Rules => cmd_rules(),
-        Command::Migrate { file, write } => cmd_convert_config(&file, write),
-    }
+        } => cmd_parse(&file, pretty, format),
+        Command::Rules => {
+            cmd_rules();
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Migrate { file, write } => cmd_migrate(&file, write),
+    };
+    result.unwrap_or_else(|error| {
+        eprintln!("svelint: {error}");
+        ExitCode::FAILURE
+    })
 }
 
 struct FileDiagnostic {
@@ -93,7 +113,7 @@ struct FileDiagnostic {
     end_col: usize,
     message: String,
     rule_name: &'static str,
-    severity: DiagnosticSeverity,
+    severity: Severity,
 }
 
 struct FileResult {
@@ -101,483 +121,400 @@ struct FileResult {
     diagnostics: Vec<FileDiagnostic>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DiagnosticSeverity {
-    Warning,
-    Error,
-}
-
-impl DiagnosticSeverity {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Warning => "warning",
-            Self::Error => "error",
-        }
-    }
-}
-
-fn load_lint_config(
-    search_dir: &std::path::Path,
-    config_path: Option<&PathBuf>,
-) -> Result<(svelint::config::SvelintConfig, PathBuf), String> {
-    if let Some(path) = config_path {
-        let path = if path.is_absolute() {
-            path.clone()
-        } else {
-            std::env::current_dir()
-                .map_err(|e| format!("Error reading current directory: {e}"))?
-                .join(path)
-        };
-        let content = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Error reading config {}: {e}", path.display()))?;
-        let config = svelint::config::SvelintConfig::parse(&content)
-            .map_err(|e| format!("Error parsing config {}: {e}", path.display()))?;
-        let config_dir = path
+/// The config to use, and the directory its relative paths start from.
+fn load_config(args: &LintArgs) -> Result<(SvelintConfig, PathBuf), Box<dyn Error>> {
+    if let Some(path) = &args.config {
+        let config = SvelintConfig::read(path)?;
+        let directory = std::path::absolute(path)?
             .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
-        return Ok((config, config_dir));
+            .map_or_else(PathBuf::new, Path::to_path_buf);
+        return Ok((config, directory));
     }
-
-    Ok((
-        svelint::config::SvelintConfig::load(search_dir)?,
-        search_dir.to_path_buf(),
-    ))
+    // Look up from the first path.
+    let first = std::path::absolute(args.paths.first().map_or(Path::new("."), PathBuf::as_path))?;
+    let directory = match first.parent() {
+        Some(parent) if !first.is_dir() => parent.to_path_buf(),
+        _ => first,
+    };
+    Ok((SvelintConfig::load(&directory)?, directory))
 }
 
-fn cmd_lint(
-    paths: &[PathBuf],
-    config_path: Option<&PathBuf>,
+fn build_linter(
+    config: &SvelintConfig,
+    config_dir: &Path,
     all_rules: bool,
-    fix: bool,
-    json_output: bool,
-    quiet: bool,
-) -> ExitCode {
-    use rayon::prelude::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+) -> Result<Linter, Box<dyn Error>> {
+    let linter = Linter::for_config(config, all_rules);
 
-    // Load config (walks up from the first path, or cwd).
-    let config_dir = paths
-        .first()
-        .and_then(|p| {
-            if p.is_dir() {
-                Some(p.clone())
-            } else {
-                p.parent().map(|p| p.to_path_buf())
-            }
-        })
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let (config, config_dir) = match load_lint_config(&config_dir, config_path) {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(1);
-        }
-    };
-    #[cfg(not(feature = "custom-rules"))]
-    let _ = &config_dir;
-
-    #[allow(unused_mut)]
-    let mut lint = linter::Linter::for_config(&config, all_rules);
-
-    // Load custom JS rules when the feature is enabled.
     #[cfg(feature = "custom-rules")]
-    {
-        if !config.custom_rules.is_empty() {
-            let custom =
-                svelint::custom_rules::load_custom_rules(&config.custom_rules, &config_dir);
-            lint = lint.with_custom_rules(custom);
-        }
-    }
+    let linter = linter.with_custom_rules(svelint::custom_rules::load_custom_rules(
+        &config.custom_rules,
+        config_dir,
+    )?);
 
-    let files = collect_lint_files(paths);
-    let file_count = files.len();
-    let use_color = !json_output && atty::is(atty::Stream::Stderr);
-    let start = std::time::Instant::now();
-
-    let write_failed = AtomicBool::new(false);
-    let mut file_results: Vec<FileResult> = files
-        .par_iter()
-        .filter_map(|path| {
-            let mut source = std::fs::read_to_string(path).ok()?;
-            let mut diags = lint_source(&lint, &config, path, &source)?;
-            if fix {
-                let original = source.clone();
-                for _ in 0..MAX_FIX_PASSES {
-                    let fixed = linter::apply_fixes(&source, &diags);
-                    if fixed == source {
-                        break;
-                    }
-                    diags = lint_source(&lint, &config, path, &fixed)?;
-                    source = fixed;
-                }
-                if source != original {
-                    if let Err(e) = std::fs::write(path, &source) {
-                        eprintln!("svelint: could not write {}: {e}", path.display());
-                        write_failed.store(true, Ordering::Relaxed);
-                        diags = lint_source(&lint, &config, path, &original)?;
-                        source = original;
-                    }
-                }
-            }
-            if diags.is_empty() {
-                return None;
-            }
-            let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-            let path_str = abs_path.display().to_string();
-            let diagnostics: Vec<FileDiagnostic> = diags
-                .iter()
-                .map(|d| {
-                    let (line, col) = offset_to_line_col(&source, d.span.start as usize);
-                    let (end_line, end_col) = offset_to_line_col(&source, d.span.end as usize);
-                    FileDiagnostic {
-                        line,
-                        col,
-                        end_line,
-                        end_col,
-                        message: d.message.clone(),
-                        rule_name: d.rule_name,
-                        severity: diagnostic_severity(&config, d.rule_name),
-                    }
-                })
-                .collect();
-            Some(FileResult {
-                path: path_str,
-                diagnostics,
-            })
-        })
-        .collect();
-
-    file_results.sort_by(|a, b| a.path.cmp(&b.path));
-
-    let total_diags: usize = file_results.iter().map(|f| f.diagnostics.len()).sum();
-    let files_with_diags = file_results.len();
-    let error_count: usize = file_results
-        .iter()
-        .flat_map(|f| f.diagnostics.iter())
-        .filter(|d| d.severity == DiagnosticSeverity::Error)
-        .count();
-    let warning_count = total_diags.saturating_sub(error_count);
-
-    if json_output {
-        let json_results: Vec<serde_json::Value> = visible_file_diagnostics(&file_results, quiet)
-            .into_iter()
-            .map(|(f, d)| {
-                serde_json::json!({
-                    "file": &f.path,
-                    "rule": d.rule_name,
-                    "severity": d.severity.as_str(),
-                    "message": &d.message,
-                    "line": d.line,
-                    "column": d.col,
-                    "endLine": d.end_line,
-                    "endColumn": d.end_col,
-                })
-            })
-            .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json_results).unwrap_or_default()
+    #[cfg(not(feature = "custom-rules"))]
+    if !config.custom_rules.is_empty() {
+        eprintln!(
+            "svelint: warning: ignoring `customRules` in {}: this build doesn't include the `custom-rules` feature",
+            config_dir.display()
         );
-    } else if !quiet {
-        print_diagnostics(&file_results, use_color);
+    }
+    Ok(linter)
+}
 
-        if total_diags > 0 {
-            print_summary(
-                total_diags,
-                warning_count,
-                error_count,
-                files_with_diags,
-                use_color,
-            );
+/// Point out parts of the config that have no effect, which are usually typos.
+fn warn_about_unused_config(config: &SvelintConfig, linter: &Linter) {
+    for key in &config.unknown_keys {
+        eprintln!("svelint: warning: unknown config key `{key}`");
+    }
+    let built_in = linter::rules::all_rules();
+    let known: HashSet<&str> = built_in
+        .iter()
+        .chain(linter.rules())
+        .map(|rule| rule.name())
+        .collect();
+    let mut unknown: Vec<&str> = config
+        .rules
+        .keys()
+        .map(String::as_str)
+        // Without custom rules, the names of those are unknown to us.
+        .filter(|name| cfg!(feature = "custom-rules") || name.starts_with("svelte/"))
+        .filter(|name| !known.contains(name))
+        .collect();
+    unknown.sort_unstable();
+    for name in unknown {
+        eprintln!("svelint: warning: unknown rule `{name}` in config");
+    }
+}
+
+fn cmd_lint(args: &LintArgs) -> Result<ExitCode, Box<dyn Error>> {
+    let (config, config_dir) = load_config(args)?;
+    let linter = build_linter(&config, &config_dir, args.all_rules)?;
+    warn_about_unused_config(&config, &linter);
+
+    let start = Instant::now();
+    let (files, mut failures) = collect_lint_files(&args.paths);
+    let file_count = files.len();
+    let (results, errors): (Vec<_>, Vec<_>) = files
+        .par_iter()
+        .map(|path| {
+            lint_file(&linter, &config, path, args.fix)
+                .map_err(|error| format!("{}: {error}", path.display()))
+        })
+        .partition_map(|result| match result {
+            Ok(result) => rayon::iter::Either::Left(result),
+            Err(error) => rayon::iter::Either::Right(error),
+        });
+    failures.extend(errors);
+    failures.sort();
+    for failure in &failures {
+        eprintln!("svelint: {failure}");
+    }
+
+    let count = |severity| {
+        results
+            .iter()
+            .flat_map(|file| &file.diagnostics)
+            .filter(|d| d.severity == severity)
+            .count()
+    };
+    let error_count = count(Severity::Error);
+    let warning_count = count(Severity::Warn);
+
+    let mut shown = results;
+    if args.quiet {
+        for file in &mut shown {
+            file.diagnostics.retain(|d| d.severity == Severity::Error);
         }
     }
-    if quiet {
-        let elapsed = start.elapsed();
-        if use_color {
-            if error_count > 0 {
-                eprintln!(
-                    "\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;31m{} error(s)\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.",
-                    file_count, elapsed, error_count, warning_count
-                );
-            } else {
-                eprintln!(
-                    "\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;32m0 errors\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.",
-                    file_count, elapsed, warning_count
-                );
-            }
+    shown.retain(|file| !file.diagnostics.is_empty());
+    shown.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let style = Style {
+        enabled: !args.json && std::io::stderr().is_terminal(),
+    };
+    if args.json {
+        println!("{:#}", to_json(&shown));
+    } else {
+        print_diagnostics(&shown, style);
+    }
+    if args.quiet {
+        let errors = format!("{error_count} error(s)");
+        eprintln!(
+            "{} file(s) scanned in {}, {} and {} found.",
+            style.paint(BOLD, &file_count.to_string()),
+            style.paint(BOLD, &format!("{:.0?}", start.elapsed())),
+            style.paint(
+                if error_count > 0 {
+                    BOLD_RED
+                } else {
+                    BOLD_GREEN
+                },
+                &errors
+            ),
+            style.paint(BOLD, &format!("{warning_count} warning(s)")),
+        );
+    } else if !args.json && !shown.is_empty() {
+        let summary = format!(
+            "{} problem(s) in {} file(s): {error_count} error(s), {warning_count} warning(s).",
+            error_count + warning_count,
+            shown.len(),
+        );
+        let color = if error_count > 0 {
+            BOLD_RED
         } else {
-            eprintln!(
-                "{} file(s) scanned in {:.0?}, {} error(s) and {} warning(s) found.",
-                file_count, elapsed, error_count, warning_count
-            );
-        }
+            BOLD_YELLOW
+        };
+        eprintln!("\n{}", style.paint(color, &summary));
     }
-    if error_count > 0 || write_failed.into_inner() {
-        ExitCode::from(1)
+
+    Ok(if error_count > 0 || !failures.is_empty() {
+        ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    }
+    })
 }
 
 /// A fix can expose another one. ESLint stops after the same number of passes.
 const MAX_FIX_PASSES: usize = 10;
 
-/// Lint one file's text. Returns `None` if the parser or a rule panicked.
-fn lint_source(
-    lint: &linter::Linter,
-    config: &svelint::config::SvelintConfig,
-    path: &std::path::Path,
-    source: &str,
-) -> Option<Vec<linter::LintDiagnostic>> {
-    let file = path.to_string_lossy();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if file.ends_with(".svelte") {
-            let alloc = oxc::allocator::Allocator::default();
-            let parsed = parser::parse(source, &alloc);
-            lint.lint_with_project_config_and_path(&parsed.ast, source, config, &file)
-        } else if file.ends_with(".svelte.js") || file.ends_with(".svelte.ts") {
-            let is_ts = file.ends_with(".ts");
-            lint.lint_svelte_script_with_project_config_and_path(source, is_ts, config, &file)
-        } else {
-            lint.lint_script_with_project_config_and_path(source, config, &file)
+fn lint_file(
+    linter: &Linter,
+    config: &SvelintConfig,
+    path: &Path,
+    fix: bool,
+) -> Result<FileResult, Box<dyn Error + Send + Sync>> {
+    let original = std::fs::read_to_string(path)?;
+    let mut source = original.clone();
+    let mut diagnostics = lint_source(linter, config, path, &source)?;
+    if fix {
+        for _ in 0..MAX_FIX_PASSES {
+            let fixed = linter::apply_fixes(&source, &diagnostics);
+            if fixed == source {
+                break;
+            }
+            diagnostics = lint_source(linter, config, path, &fixed)?;
+            source = fixed;
         }
-    }));
-    if result.is_err() {
-        eprintln!("svelint: internal error linting {}", path.display());
+        if source != original {
+            std::fs::write(path, &source).map_err(|error| format!("could not write: {error}"))?;
+        }
     }
-    result.ok()
-}
 
-fn diagnostic_severity(
-    config: &svelint::config::SvelintConfig,
-    rule_name: &str,
-) -> DiagnosticSeverity {
-    let Some(entry) = config.rules.get(rule_name) else {
-        return DiagnosticSeverity::Warning;
+    let lines = LineIndex::new(&source);
+    let position = |offset: u32| {
+        let (line, column) = lines.line_column(offset as usize);
+        (line + 1, column + 1)
     };
+    let diagnostics = diagnostics
+        .into_iter()
+        .map(|d| {
+            let (line, col) = position(d.span.start);
+            let (end_line, end_col) = position(d.span.end);
+            FileDiagnostic {
+                line,
+                col,
+                end_line,
+                end_col,
+                message: d.message,
+                rule_name: d.rule_name,
+                severity: diagnostic_severity(config, d.rule_name),
+            }
+        })
+        .collect();
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok(FileResult {
+        path: path.display().to_string(),
+        diagnostics,
+    })
+}
 
-    if entry.severity == "error" || entry.severity == "2" {
-        DiagnosticSeverity::Error
-    } else {
-        DiagnosticSeverity::Warning
+/// Lint one file's text. A bug in one rule must not stop the other files.
+fn lint_source(
+    linter: &Linter,
+    config: &SvelintConfig,
+    path: &Path,
+    source: &str,
+) -> Result<Vec<LintDiagnostic>, &'static str> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        linter.lint(
+            &path.to_string_lossy(),
+            source,
+            &RuleOptions::Project(config),
+        )
+    }))
+    .map_err(|_| "internal error while linting")
+}
+
+fn diagnostic_severity(config: &SvelintConfig, rule_name: &str) -> Severity {
+    if rule_name == SYNTAX_ERROR {
+        return Severity::Error;
+    }
+    config.severity(rule_name).unwrap_or(Severity::Warn)
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Off | Severity::Warn => "warning",
     }
 }
 
-fn visible_file_diagnostics<'a>(
-    file_results: &'a [FileResult],
-    quiet: bool,
-) -> Vec<(&'a FileResult, &'a FileDiagnostic)> {
-    file_results
+fn to_json(results: &[FileResult]) -> serde_json::Value {
+    results
         .iter()
-        .flat_map(|f| {
-            f.diagnostics.iter().filter_map(move |d| {
-                if quiet && d.severity == DiagnosticSeverity::Warning {
-                    None
-                } else {
-                    Some((f, d))
-                }
+        .flat_map(|file| file.diagnostics.iter().map(move |d| (file, d)))
+        .map(|(file, d)| {
+            serde_json::json!({
+                "file": file.path,
+                "rule": d.rule_name,
+                "severity": severity_label(d.severity),
+                "message": d.message,
+                "line": d.line,
+                "column": d.col,
+                "endLine": d.end_line,
+                "endColumn": d.end_col,
             })
         })
         .collect()
 }
 
-fn print_diagnostics(file_results: &[FileResult], use_color: bool) {
-    for file_result in file_results {
-        // File header — underlined, clickable in VS Code
-        if use_color {
-            eprintln!("\n\x1b[4m{}\x1b[0m", file_result.path);
-        } else {
-            eprintln!("\n{}", file_result.path);
-        }
+const BOLD: &str = "1";
+const DIM: &str = "2";
+const UNDERLINE: &str = "4";
+const RED: &str = "31";
+const YELLOW: &str = "33";
+const BOLD_RED: &str = "1;31";
+const BOLD_GREEN: &str = "1;32";
+const BOLD_YELLOW: &str = "1;33";
 
-        // Find max widths for alignment
-        let max_loc_width = file_result
+/// Terminal styling, or none when the output isn't a terminal.
+#[derive(Clone, Copy)]
+struct Style {
+    enabled: bool,
+}
+
+impl Style {
+    fn paint(self, code: &str, text: &str) -> String {
+        if self.enabled {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+}
+
+fn print_diagnostics(results: &[FileResult], style: Style) {
+    for file in results {
+        // An underlined path is clickable in VS Code.
+        eprintln!("\n{}", style.paint(UNDERLINE, &file.path));
+
+        let locations: Vec<String> = file
             .diagnostics
             .iter()
-            .map(|d| format!("{}:{}", d.line, d.col).len())
-            .max()
-            .unwrap_or(0);
-
-        for d in &file_result.diagnostics {
-            let loc = format!("{}:{}", d.line, d.col);
-            if use_color {
-                let color = match d.severity {
-                    DiagnosticSeverity::Warning => "\x1b[33m",
-                    DiagnosticSeverity::Error => "\x1b[31m",
-                };
-                eprintln!(
-                    "  \x1b[2m{:<width$}\x1b[0m  {}{}\x1b[0m  {}  \x1b[2m{}\x1b[0m",
-                    loc,
-                    color,
-                    d.severity.as_str(),
-                    d.message,
-                    d.rule_name,
-                    width = max_loc_width
-                );
+            .map(|d| format!("{}:{}", d.line, d.col))
+            .collect();
+        let width = locations.iter().map(String::len).max().unwrap_or(0);
+        for (d, location) in file.diagnostics.iter().zip(&locations) {
+            let color = if d.severity == Severity::Error {
+                RED
             } else {
-                eprintln!(
-                    "  {:<width$}  {}  {}  {}",
-                    loc,
-                    d.severity.as_str(),
-                    d.message,
-                    d.rule_name,
-                    width = max_loc_width
-                );
-            }
+                YELLOW
+            };
+            eprintln!(
+                "  {}  {}  {}  {}",
+                style.paint(DIM, &format!("{location:<width$}")),
+                style.paint(color, severity_label(d.severity)),
+                d.message,
+                style.paint(DIM, d.rule_name),
+            );
         }
     }
 }
 
-fn print_summary(
-    total_diags: usize,
-    warning_count: usize,
-    error_count: usize,
-    files_with_diags: usize,
-    use_color: bool,
-) {
-    if use_color {
-        let color = if error_count > 0 {
-            "\x1b[1;31m"
-        } else {
-            "\x1b[1;33m"
-        };
-        eprintln!(
-            "\n{}{} problem(s) in {} file(s): {} error(s), {} warning(s).\x1b[0m",
-            color, total_diags, files_with_diags, error_count, warning_count
-        );
-    } else {
-        eprintln!(
-            "\n{} problem(s) in {} file(s): {} error(s), {} warning(s).",
-            total_diags, files_with_diags, error_count, warning_count
-        );
-    }
+fn read_file(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))
 }
 
-fn cmd_parse(file: &PathBuf, pretty: bool, format: &str) -> ExitCode {
+fn cmd_parse(file: &Path, pretty: bool, format: AstFormat) -> Result<ExitCode, Box<dyn Error>> {
     use svelint::parser::serialize::{to_legacy_json, to_modern_json};
 
-    let source = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("Error reading {}: {}", file.display(), e);
-            return ExitCode::from(1);
-        }
-    };
-    let alloc = oxc::allocator::Allocator::default();
-    let result = parser::parse(&source, &alloc);
-    for err in &result.errors {
-        eprintln!("Parse error: {:?}", err);
+    let source = read_file(file)?;
+    let allocator = oxc::allocator::Allocator::default();
+    let result = parser::parse(&source, &allocator);
+    for error in &result.errors {
+        eprintln!("Parse error: {error}");
     }
 
-    let json_value = match format {
-        "modern" => to_modern_json(&result.ast, &source),
-        _ => to_legacy_json(&result.ast, &source),
+    let json = match format {
+        AstFormat::Legacy => to_legacy_json(&result.ast, &source),
+        AstFormat::Modern => to_modern_json(&result.ast, &source),
     };
-
-    let output = if pretty {
-        serde_json::to_string_pretty(&json_value)
+    if pretty {
+        println!("{json:#}");
     } else {
-        serde_json::to_string(&json_value)
-    };
-    match output {
-        Ok(j) => {
-            println!("{}", j);
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("JSON error: {}", e);
-            ExitCode::from(1)
-        }
+        println!("{json}");
     }
+    Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_rules() -> ExitCode {
+fn cmd_rules() {
     let rules = linter::rules::all_rules();
-    let recommended = linter::rules::recommended_rules();
-    let rec_names: std::collections::HashSet<String> =
-        recommended.iter().map(|r| r.name().to_string()).collect();
+    let mark = |on: bool| if on { "  *  " } else { "     " };
 
     println!("{:<50} {:>5}  {:>5}", "Rule", "Rec", "Fix");
     println!("{}", "-".repeat(65));
     for rule in &rules {
-        let name = rule.name();
-        let is_rec = if rec_names.contains(name) {
-            "  *  "
-        } else {
-            "     "
-        };
-        let is_fix = if rule.is_fixable() { "  *  " } else { "     " };
-        println!("{:<50} {:>5}  {:>5}", name, is_rec, is_fix);
+        println!(
+            "{:<50} {:>5}  {:>5}",
+            rule.name(),
+            mark(rule.is_recommended()),
+            mark(rule.is_fixable())
+        );
     }
     println!(
         "\n{} rules total ({} recommended)",
         rules.len(),
-        recommended.len()
+        rules.iter().filter(|rule| rule.is_recommended()).count()
     );
-    ExitCode::SUCCESS
 }
 
-fn cmd_convert_config(file: &PathBuf, write: bool) -> ExitCode {
-    let content = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("Error reading {}: {}", file.display(), e);
-            return ExitCode::from(1);
-        }
-    };
+fn cmd_migrate(file: &Path, write: bool) -> Result<ExitCode, Box<dyn Error>> {
+    let content = read_file(file)?;
 
     // Try to extract JSON from JS/MJS config files (common flat config pattern)
-    let json_str = if file
+    let is_javascript = file
         .extension()
-        .is_some_and(|e| e == "mjs" || e == "js" || e == "cjs")
-    {
+        .is_some_and(|e| e == "mjs" || e == "js" || e == "cjs");
+    let config = if is_javascript {
         eprintln!(
             "Note: JS config files are partially supported. Only inline JSON objects with svelte rules will be extracted."
         );
         eprintln!("For best results, export your ESLint config as JSON first:");
         eprintln!("  npx eslint --print-config yourfile.svelte > eslint-resolved.json");
-        eprintln!("  svelint convert-config eslint-resolved.json");
-        // Try to extract rules from JS — look for "svelte/" patterns
-        extract_rules_from_js(&content)
+        eprintln!("  svelint migrate eslint-resolved.json");
+        SvelintConfig::from_eslint(&extract_rules_from_js(&content))
     } else {
-        content.clone()
-    };
-
-    let config = match svelint::config::SvelintConfig::from_eslint(&json_str) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Error parsing config: {}", e);
-            return ExitCode::from(1);
-        }
-    };
+        SvelintConfig::from_eslint(&content)
+    }
+    .map_err(|error| format!("could not convert {}: {error}", file.display()))?;
 
     // Detect custom plugin rules and classify them
-    let config_dir = file.parent().unwrap_or(std::path::Path::new("."));
-    emit_custom_rule_hints(&content, config_dir);
+    emit_custom_rule_hints(&content, file.parent().unwrap_or(Path::new(".")));
 
     if config.rules.is_empty() {
-        eprintln!("No svelte/* rules found in the config.");
-        return ExitCode::from(1);
+        return Err("no svelte/* rules found in the config".into());
     }
-
-    let output = config.to_json();
 
     if write {
-        match std::fs::write("svelint.config.json", &output) {
-            Ok(_) => {
-                eprintln!("Wrote svelint.config.json ({} rules)", config.rules.len());
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("Error writing svelint.config.json: {}", e);
-                ExitCode::from(1)
-            }
-        }
+        std::fs::write(CONFIG_FILE_NAME, config.to_json())
+            .map_err(|error| format!("could not write {CONFIG_FILE_NAME}: {error}"))?;
+        eprintln!("Wrote {CONFIG_FILE_NAME} ({} rules)", config.rules.len());
     } else {
-        println!("{}", output);
-        ExitCode::SUCCESS
+        println!("{}", config.to_json());
     }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// ESTree visitor keys that signal a JS/TS-only rule.
@@ -647,7 +584,7 @@ fn classify_rule_file(source: &str) -> RuleLayer {
 }
 
 /// Scan the ESLint config source for custom rule file references and emit migration hints.
-fn emit_custom_rule_hints(config_source: &str, config_dir: &std::path::Path) {
+fn emit_custom_rule_hints(config_source: &str, config_dir: &Path) {
     // Find local plugin/rule file references: require('./...') or import '...' paths ending in .js/.ts/.cjs/.mjs
     let mut rule_files: Vec<String> = Vec::new();
     for line in config_source.lines() {
@@ -658,7 +595,9 @@ fn emit_custom_rule_hints(config_source: &str, config_dir: &std::path::Path) {
                 if let Some(end) = rest.find(quote) {
                     let path = &rest[..end];
                     if (path.starts_with("./") || path.starts_with("../"))
-                        && path.ends_with(|c: char| matches!(c, 's' | 'j'))
+                        && Path::new(path)
+                            .extension()
+                            .is_some_and(|e| ["js", "ts", "cjs", "mjs"].iter().any(|x| e == *x))
                     {
                         rule_files.push(path.to_string());
                     }
@@ -666,6 +605,7 @@ fn emit_custom_rule_hints(config_source: &str, config_dir: &std::path::Path) {
             }
         }
     }
+    rule_files.sort();
     rule_files.dedup();
 
     for rel_path in &rule_files {
@@ -753,49 +693,40 @@ fn extract_rules_from_js(content: &str) -> String {
     serde_json::to_string(&obj).unwrap_or_default()
 }
 
-fn offset_to_line_col(source: &str, offset: usize) -> (usize, usize) {
-    let mut line = 1;
-    let mut col = 1;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            col = 1;
-        } else {
-            // Editors and ESLint count columns in UTF-16 code units.
-            col += ch.len_utf16();
+/// The files to lint in `paths`, and the problems found while looking for them.
+fn collect_lint_files(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
+    const EXTENSIONS: [&str; 5] = ["svelte", "js", "ts", "mjs", "mts"];
+    const SKIPPED: [&str; 5] = ["node_modules", ".svelte-kit", "build", "dist", ".git"];
+
+    let mut files = Vec::new();
+    let mut failures = Vec::new();
+    let mut stack = Vec::new();
+    for path in paths {
+        match path.metadata() {
+            Ok(_) => stack.push(path.clone()),
+            Err(error) => failures.push(format!("{}: {error}", path.display())),
         }
     }
-    (line, col)
-}
-
-fn collect_lint_files(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let extensions = ["svelte", "js", "ts", "mjs", "mts"];
-    let mut stack: Vec<PathBuf> = paths.to_vec();
     while let Some(path) = stack.pop() {
         if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if extensions.contains(&ext) {
-                    files.push(path);
-                }
+            if path
+                .extension()
+                .is_some_and(|extension| EXTENSIONS.iter().any(|e| extension == *e))
+            {
+                files.push(path);
             }
         } else if path.is_dir() {
-            let dirname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(
-                dirname,
-                "node_modules" | ".svelte-kit" | "build" | "dist" | ".git"
-            ) {
+            if path
+                .file_name()
+                .is_some_and(|name| SKIPPED.iter().any(|skipped| name == *skipped))
+            {
                 continue;
             }
-            if let Ok(entries) = std::fs::read_dir(&path) {
-                for entry in entries.flatten() {
-                    stack.push(entry.path());
-                }
+            match std::fs::read_dir(&path) {
+                Ok(entries) => stack.extend(entries.flatten().map(|entry| entry.path())),
+                Err(error) => failures.push(format!("{}: {error}", path.display())),
             }
         }
     }
-    files
+    (files, failures)
 }

@@ -170,7 +170,7 @@ For a typical SvelteKit project with TypeScript:
 
 ### CI integration
 
-Both tools return non-zero exit codes on errors, so they work naturally in CI:
+Both tools return non-zero exit codes on errors, so they work naturally in CI. Svelint also fails when a file can't be read or has a syntax error:
 
 ```yaml
 # GitHub Actions
@@ -190,6 +190,7 @@ svelint lint --json src/
 ```bash
 svelint lint src/              # lint with recommended rules
 svelint lint --json src/       # JSON output
+svelint lint --quiet src/      # only show errors
 svelint lint --fix src/        # auto-fix where supported
 svelint lint --all-rules src/  # run every rule that isn't deprecated
 svelint rules                  # list available rules
@@ -220,9 +221,7 @@ Create `svelint.config.json` in your project root:
 
 **Settings** configure framework-specific behavior. The `svelte.kit.files.routes` setting tells SvelteKit-aware rules where your route files live.
 
-Existing `svelint.config.json` files and `svelint-disable` comments still work. When both config files exist in the same directory, Svelint uses `svelint.config.json`.
-
-Without a config file, svelint runs the **recommended** ruleset (same as eslint-plugin-svelte's `flat/recommended`). A config file adds to it: turn on more rules with a severity, or turn recommended ones `"off"`. A config file that can't be parsed is an error.
+Without a config file, svelint runs the **recommended** ruleset (same as eslint-plugin-svelte's `flat/recommended`). A config file adds to it: turn on more rules with a severity, or turn recommended ones `"off"`. A config file that can't be parsed, or that has an invalid severity, is an error. Unknown rule names and keys give a warning.
 
 Rules that depend on the Svelte version use the installed `svelte` package, or the version in your `package.json`.
 

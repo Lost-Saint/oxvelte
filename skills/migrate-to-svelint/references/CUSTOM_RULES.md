@@ -101,7 +101,7 @@ Build/install svelint with custom rules enabled:
 cargo install --git https://github.com/Lost-Saint/svelint.git --features custom-rules
 ```
 
-Without the feature, `customRules` is ignored.
+Without the feature, `customRules` is ignored with a warning.
 
 ## Porting JS/TS custom rules
 
