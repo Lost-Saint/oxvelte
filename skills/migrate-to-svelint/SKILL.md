@@ -1,30 +1,30 @@
 ---
-name: migrate-to-oxvelte
+name: migrate-to-svelint
 description: >
   Migrate a Svelte project from ESLint/eslint-plugin-svelte to the default
-  oxc stack: oxlint plus oxvelte. Detects the current ESLint config, converts
+  oxc stack: oxlint plus svelint. Detects the current ESLint config, converts
   general rules to .oxlintrc.json, converts svelte rules to
-  oxvelte.config.json, ports local custom rules when possible, updates
+  svelint.config.json, ports local custom rules when possible, updates
   package.json scripts, removes obsolete dependencies, and verifies the
   migration. Use when a user wants to switch from ESLint/eslint-plugin-svelte to
-  oxlint plus oxvelte, drop ESLint for Svelte files, or move to an oxc/oxlint +
-  oxvelte lint stack.
+  oxlint plus svelint, drop ESLint for Svelte files, or move to an oxc/oxlint +
+  svelint lint stack.
 license: MIT
 metadata:
   author: tolgaouz
   version: "1.3"
 ---
 
-# Migrate from ESLint to oxlint + oxvelte
+# Migrate from ESLint to oxlint + svelint
 
 You are helping the user migrate their Svelte project from ESLint and
 `eslint-plugin-svelte` to the default oxc linting stack:
 
 - `oxlint` for JS/TS/import/general rules
-- `oxvelte` for Svelte-specific `svelte/*` rules
+- `svelint` for Svelte-specific `svelte/*` rules
 
-When the user says "oxc + oxvelte", interpret that as the practical stack
-`oxlint + oxvelte`: `oxlint` handles general JS/TS/import rules, and `oxvelte`
+When the user says "oxc + svelint", interpret that as the practical stack
+`oxlint + svelint`: `oxlint` handles general JS/TS/import rules, and `svelint`
 handles `svelte/*` rules.
 
 Follow these steps in order. After each major step, briefly report what you did.
@@ -51,25 +51,25 @@ ESLint for non-Svelte rules, or pause before fully replacing ESLint.
 Outcome:
 - Keep ESLint for JS/TS/general rules.
 - Remove only Svelte-specific ESLint pieces.
-- Add or keep `oxvelte`.
+- Add or keep `svelint`.
 - Keep non-Svelte ESLint dependencies and config.
 
-### Mode B: Full oxlint + oxvelte migration
+### Mode B: Full oxlint + svelint migration
 
 Use this by default, and always when the user asks to:
 - "completely switch"
 - "drop ESLint"
 - "replace ESLint"
-- "move to oxc + oxvelte"
-- "move to oxlint + oxvelte"
-- "use the full oxvelte/oxc stack"
+- "move to oxc + svelint"
+- "move to oxlint + svelint"
+- "use the full svelint/oxc stack"
 
 Outcome:
 - Replace the general ESLint stack with `oxlint`.
-- Replace `eslint-plugin-svelte` with `oxvelte`.
+- Replace `eslint-plugin-svelte` with `svelint`.
 - Remove ESLint config and obsolete ESLint dependencies when no longer needed.
-- Update package scripts to run `oxlint` and `oxvelte`.
-- Port local custom rules to oxvelte custom rules or oxlint plugins when
+- Update package scripts to run `oxlint` and `svelint`.
+- Port local custom rules to svelint custom rules or oxlint plugins when
   possible.
 
 Do not leave ESLint behind just because custom rules exist. First classify and
@@ -146,7 +146,7 @@ Config format:
 
 Conversion rules:
 - Do not include `svelte/*` rules in `.oxlintrc.json`; they belong in
-  `oxvelte.config.json`.
+  `svelint.config.json`.
 - Preserve ESLint `ignores` and `.eslintignore` entries as `ignorePatterns`
   unless the pattern is obsolete after deleting ESLint-only files.
 - Preserve `globals`, `env`, and supported overrides.
@@ -166,9 +166,9 @@ Conversion rules:
   `.oxlintrc.json` with `$schema` and an empty `rules` object so the pair is
   explicit.
 
-## Step 3: Generate oxvelte.config.json
+## Step 3: Generate svelint.config.json
 
-If the user has explicit `svelte/*` rule overrides beyond the recommended set, create `oxvelte.config.json`. If they only use the recommended preset with no overrides, skip this — oxvelte defaults match eslint-plugin-svelte's `flat/recommended`.
+If the user has explicit `svelte/*` rule overrides beyond the recommended set, create `svelint.config.json`. If they only use the recommended preset with no overrides, skip this — svelint defaults match eslint-plugin-svelte's `flat/recommended`.
 
 Config format:
 
@@ -194,7 +194,7 @@ Conversion rules:
 - Options format: `["error", { ...options }]` — same as ESLint
 - Preserve any `settings.svelte.kit.files.routes` value
 
-If the eslint config enables `valid-compile` or `no-unused-svelte-ignore`, note in a comment that these are handled by the Svelte compiler at build time and are intentionally excluded from oxvelte.
+If the eslint config enables `valid-compile` or `no-unused-svelte-ignore`, note in a comment that these are handled by the Svelte compiler at build time and are intentionally excluded from svelint.
 
 See `references/RULES.md` for the complete list of supported rules.
 
@@ -205,22 +205,22 @@ If no local/custom rules are present, say so and continue.
 If local/custom rules are present, load `references/CUSTOM_RULES.md` and port
 them before deleting ESLint:
 
-- Template/Svelte rules become oxvelte custom rules and are added to
-  `oxvelte.config.json` via `customRules`.
+- Template/Svelte rules become svelint custom rules and are added to
+  `svelint.config.json` via `customRules`.
 - JS/TS-only rules become oxlint plugins when the rule can be mapped to oxlint's
   plugin API, then are registered in `.oxlintrc.json` through `jsPlugins`.
 - Mixed template + script rules should be split: the template part goes to
-  oxvelte and the JS/TS part goes to oxlint.
+  svelint and the JS/TS part goes to oxlint.
 - Keep the same rule IDs and severities when possible. If a rename is necessary,
   update all config entries and disable comments.
-- Preserve options from ESLint rule tuples as oxvelte `ctx.options` or the
+- Preserve options from ESLint rule tuples as svelint `ctx.options` or the
   equivalent oxlint plugin configuration.
 - Add a short migration note only when a rule cannot be ported safely.
 
-For oxvelte custom rules, install/build oxvelte with custom-rule support:
+For svelint custom rules, install/build svelint with custom-rule support:
 
 ```bash
-cargo install --git https://github.com/tolgaouz/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
 ```
 
 Do not silently drop a custom rule. If a rule cannot be ported, leave ESLint in
@@ -255,8 +255,8 @@ Mode B recommended setup:
 ```json
 {
   "scripts": {
-    "lint": "oxlint --config .oxlintrc.json && oxvelte lint src/",
-    "lint:fix": "oxlint --config .oxlintrc.json --fix && oxvelte lint --fix src/"
+    "lint": "oxlint --config .oxlintrc.json && svelint lint src/",
+    "lint:fix": "oxlint --config .oxlintrc.json --fix && svelint lint --fix src/"
   }
 }
 ```
@@ -266,8 +266,8 @@ Mode B with TypeScript (if `tsconfig.json` exists):
 ```json
 {
   "scripts": {
-    "lint": "oxlint --config .oxlintrc.json --tsconfig tsconfig.json && oxvelte lint src/",
-    "lint:fix": "oxlint --config .oxlintrc.json --fix --tsconfig tsconfig.json && oxvelte lint --fix src/"
+    "lint": "oxlint --config .oxlintrc.json --tsconfig tsconfig.json && svelint lint src/",
+    "lint:fix": "oxlint --config .oxlintrc.json --fix --tsconfig tsconfig.json && svelint lint --fix src/"
   }
 }
 ```
@@ -277,20 +277,20 @@ Mode A setup, keeping ESLint for non-Svelte rules:
 ```json
 {
   "scripts": {
-    "lint": "eslint src/ && oxvelte lint src/"
+    "lint": "eslint src/ && svelint lint src/"
   }
 }
 ```
 
 Preserve project-specific lint path globs when possible. For example, if the
 existing script lints `src routes packages`, keep equivalent paths for
-`oxvelte lint`.
+`svelint lint`.
 
 ## Step 6: Clean up ESLint config
 
 Mode B cleanup:
 - Delete the ESLint config file only after `.oxlintrc.json`,
-  `oxvelte.config.json`, and any ported custom rules cover the old behavior
+  `svelint.config.json`, and any ported custom rules cover the old behavior
 - Remove all ESLint devDependencies (`eslint`, `@eslint/js`, `typescript-eslint`, etc.)
 - Delete `.eslintignore` if it exists
 - If the project has ignore patterns that still matter, move them to the
@@ -308,14 +308,14 @@ plugins still need a follow-up decision.
 
 ## Step 7: Comment directives
 
-Tell the user: existing `eslint-disable` comments for Svelte rules will continue to work with oxvelte. No find-and-replace needed.
+Tell the user: existing `eslint-disable` comments for Svelte rules will continue to work with svelint. No find-and-replace needed.
 
 Supported formats:
 - `/* eslint-disable svelte/rule-name */`
 - `// eslint-disable-next-line svelte/rule-name`
 - `<!-- eslint-disable svelte/rule-name -->`
 - `<!-- svelte-ignore rule-name -->`
-- `/* oxvelte-disable */` (oxvelte-native format)
+- `/* svelint-disable */` (svelint-native format)
 
 When custom rule IDs change, update affected disable comments in source files.
 
@@ -331,28 +331,28 @@ Use `npm install -D oxlint`, `yarn add -D oxlint`, or `bun add -d oxlint` if
 that is the project's package manager.
 
 ```bash
-cargo install --git https://github.com/tolgaouz/oxvelte.git
+cargo install --git https://github.com/Lost-Saint/oxvelte.git
 ```
 
-If custom oxvelte rules were generated, use:
+If custom svelint rules were generated, use:
 
 ```bash
-cargo install --git https://github.com/tolgaouz/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
 ```
 
 Or from source:
 
 ```bash
-git clone https://github.com/tolgaouz/oxvelte.git
-cd oxvelte && cargo build --release
+git clone https://github.com/Lost-Saint/oxvelte.git svelint
+cd svelint && cargo build --release
 ```
 
 ## Step 9: Verify
 
-Run oxvelte on the project:
+Run svelint on the project:
 
 ```bash
-oxvelte lint src/
+svelint lint src/
 ```
 
 For Mode B, also run oxlint:
@@ -375,5 +375,5 @@ output when possible before removing ESLint.
 If there are issues, help the user adjust the config. If the user had an ESLint config file, mention they can also use the built-in converter:
 
 ```bash
-oxvelte migrate <old-eslint-config> --write
+svelint migrate <old-eslint-config> --write
 ```

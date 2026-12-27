@@ -39,7 +39,7 @@ elapsed = end - start
 final = fmt(elapsed).strip()
 sys.stdout.write(f"\r\033[K  \033[1;32m\u2714\033[0m  finished in \033[1;32m{final}\033[0m\n")
 
-# Write the wall time to a sync file so the oxvelte loop can match it exactly.
+# Write the wall time to a sync file so the svelint loop can match it exactly.
 import os
 race_file = os.environ.get("RACE_TIME_FILE")
 if race_file:

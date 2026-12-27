@@ -10,7 +10,7 @@ Set Shell "bash"
 Hide
 Type `export PS1="\033[1;35m❯\033[0m "` Enter
 Type `alias eslint="bash demo/run-eslint.sh"` Enter
-Type `alias oxvelte="bash demo/run-oxvelte.sh"` Enter
+Type `alias svelint="bash demo/run-svelint.sh"` Enter
 Type "clear" Enter
 Show
 Sleep 500ms
@@ -27,8 +27,8 @@ Sleep 5s
 
 Type "" Enter
 
-# Oxvelte run
-Type "oxvelte lint src/"
+# Svelint run
+Type "svelint lint src/"
 Sleep 500ms
 Enter
 Sleep 3s

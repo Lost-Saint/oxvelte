@@ -1,4 +1,4 @@
-//! End-to-end checks of the `oxvelte` binary.
+//! End-to-end checks of the `svelint` binary.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -19,7 +19,7 @@ impl Project {
     }
 
     fn lint(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_oxvelte"))
+        Command::new(env!("CARGO_BIN_EXE_svelint"))
             .arg("lint")
             .args(args)
             .arg(&self.0)
@@ -48,15 +48,31 @@ fn config_enables_rules_outside_the_recommended_set() {
     let config = r#"{ "rules": { "svelte/button-has-type": "error" } }"#;
     let with_config = Project::new(
         "config-on",
-        &[("A.svelte", BUTTON), ("oxvelte.config.json", config)],
+        &[("A.svelte", BUTTON), ("svelint.config.json", config)],
     );
     let output = with_config.lint(&["--json"]);
     assert_eq!(rules(&output), ["svelte/button-has-type"]);
     assert_eq!(output.status.code(), Some(1));
 
-    let empty = [("A.svelte", BUTTON), ("oxvelte.config.json", "{}")];
+    let empty = [("A.svelte", BUTTON), ("svelint.config.json", "{}")];
     let output = Project::new("config-empty", &empty).lint(&["--json"]);
     assert!(rules(&output).is_empty());
+}
+
+#[test]
+fn config_accepts_the_legacy_filename_and_prefers_the_new_name() {
+    let config = r#"{ "rules": { "svelte/button-has-type": "error" } }"#;
+    let project = Project::new(
+        "legacy-config",
+        &[("A.svelte", BUTTON), ("oxvelte.config.json", config)],
+    );
+    assert_eq!(
+        rules(&project.lint(&["--json"])),
+        ["svelte/button-has-type"]
+    );
+
+    std::fs::write(project.0.join("svelint.config.json"), "{}").unwrap();
+    assert!(rules(&project.lint(&["--json"])).is_empty());
 }
 
 #[test]
@@ -65,12 +81,12 @@ fn broken_config_is_an_error() {
         "config-broken",
         &[
             ("A.svelte", BUTTON),
-            ("oxvelte.config.json", "{ \"rules\": "),
+            ("svelint.config.json", "{ \"rules\": "),
         ],
     );
     let output = project.lint(&[]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("oxvelte.config.json"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("svelint.config.json"));
 }
 
 #[test]
@@ -80,14 +96,14 @@ fn all_rules_skips_deprecated_rules_unless_configured() {
 
     let project = Project::new(
         "deprecated-default",
-        &[("A.svelte", slot), ("oxvelte.config.json", "{}")],
+        &[("A.svelte", slot), ("svelint.config.json", "{}")],
     );
     assert!(!rules(&project.lint(&["--json", "--all-rules"])).contains(&deprecated));
 
     let config = r#"{ "rules": { "svelte/no-dynamic-slot-name": "warn" } }"#;
     let project = Project::new(
         "deprecated-on",
-        &[("A.svelte", slot), ("oxvelte.config.json", config)],
+        &[("A.svelte", slot), ("svelint.config.json", config)],
     );
     assert!(rules(&project.lint(&["--json", "--all-rules"])).contains(&deprecated));
 }
@@ -98,7 +114,7 @@ fn fix_rewrites_files_and_only_reports_what_is_left() {
     let after = "<script>\n\tconst a = 1;\n</script>\n\n<p>{a}</p>\n<Foo {a} />\n{@html a}\n";
     let project = Project::new(
         "fix",
-        &[("A.svelte", before), ("oxvelte.config.json", "{}")],
+        &[("A.svelte", before), ("svelint.config.json", "{}")],
     );
 
     project.lint(&["--all-rules"]);
@@ -130,6 +146,14 @@ fn directive_comments_suppress_rules() {
         (
             "next-line",
             "<!-- eslint-disable-next-line svelte/no-at-html-tags -- trusted -->\n{@html x}\n",
+        ),
+        (
+            "svelint-next-line",
+            "<!-- svelint-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
+        ),
+        (
+            "legacy-next-line",
+            "<!-- oxvelte-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
         ),
         (
             "described",
@@ -232,7 +256,7 @@ fn svelte_version_is_found_above_the_current_directory() {
     let app = project.0.join("app");
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(app.join("A.svelte"), source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_oxvelte"))
+    let output = Command::new(env!("CARGO_BIN_EXE_svelint"))
         .args(["lint", "--json", "--all-rules", "A.svelte"])
         .current_dir(&app)
         .output()
@@ -251,7 +275,7 @@ fn lib_imports_resolve_from_inside_the_project() {
     let store = "import { writable } from 'svelte/store';\nexport const count = writable(0);\n";
     std::fs::write(lib.join("stores.ts"), store).unwrap();
     std::fs::write(routes.join("A.svelte"), source).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_oxvelte"))
+    let output = Command::new(env!("CARGO_BIN_EXE_svelint"))
         .args(["lint", "--json", "--all-rules", "A.svelte"])
         .current_dir(&routes)
         .output()
@@ -434,7 +458,7 @@ fn prop_types_are_followed_through_local_aliases() {
                 ("src/lib/types.ts", types),
                 ("src/routes/A.svelte", &component),
                 (
-                    "oxvelte.config.json",
+                    "svelint.config.json",
                     r#"{ "rules": { "svelte/require-event-prefix": "error" } }"#,
                 ),
             ],

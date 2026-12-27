@@ -1,4 +1,4 @@
-Output assets/demo-oxvelte.gif
+Output assets/demo-svelint.gif
 Set FontSize 22
 Set Width 450
 Set Height 300
@@ -9,14 +9,14 @@ Set Shell "bash"
 
 Hide
 Type `export PS1="\033[1;35m❯\033[0m "` Enter
-Type `alias oxvelte="bash demo/run-oxvelte-timed.sh"` Enter
+Type `alias svelint="bash demo/run-svelint-timed.sh"` Enter
 Type "clear" Enter
 Show
 Sleep 300ms
 
-Type `echo -e "\033[1moxvelte\033[0m"` Enter
+Type `echo -e "\033[1msvelint\033[0m"` Enter
 Sleep 600ms
-Type "oxvelte lint src/"
+Type "svelint lint src/"
 Sleep 400ms
 Enter
 Sleep 5s

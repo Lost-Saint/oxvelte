@@ -1,21 +1,21 @@
 [package]
-name = "oxvelte"
+name = "svelint"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.98"
 license = "MIT"
 description = "A fast Svelte linter written in Rust — drop-in replacement for eslint-plugin-svelte, 4-25x faster"
-repository = "https://github.com/tolgaouz/oxvelte"
-homepage = "https://github.com/tolgaouz/oxvelte"
+repository = "https://github.com/Lost-Saint/oxvelte"
+homepage = "https://github.com/Lost-Saint/oxvelte"
 keywords = ["svelte", "linter", "lint", "eslint", "oxc"]
 categories = ["development-tools", "command-line-utilities"]
 
 [lib]
-name = "oxvelte"
+name = "svelint"
 path = "src/lib.rs"
 
 [[bin]]
-name = "oxvelte"
+name = "svelint"
 path = "src/main.rs"
 
 [features]

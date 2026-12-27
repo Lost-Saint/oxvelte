@@ -1,16 +1,16 @@
 # Custom rules
 
-Write lint rules in JavaScript and load them into oxvelte. Good for project-specific conventions that don't belong in the shared ruleset — forbidden imports, naming schemes, required attributes, house-style template patterns.
+Write lint rules in JavaScript and load them into svelint. Good for project-specific conventions that don't belong in the shared ruleset — forbidden imports, naming schemes, required attributes, house-style template patterns.
 
 Custom rules run against the parsed Svelte AST in an embedded [Boa](https://boajs.dev/) JS engine, so there's no Node.js dependency and no IPC — just a function call per file.
 
 ## Enabling the feature
 
-Custom rules are behind a Cargo feature flag, because bundling the JS engine roughly doubles the binary size. Build with the feature on:
+The npm binaries include custom rules. When building from source, enable the `custom-rules` Cargo feature to bundle the JavaScript engine:
 
 ```bash
 # install with custom-rules support
-cargo install --git https://github.com/tolgaouz/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
 
 # or from a local checkout
 cargo build --release --features custom-rules
@@ -20,7 +20,7 @@ Without the feature, the `customRules` config option is silently ignored.
 
 ## Configuring
 
-Add a `customRules` array to `oxvelte.config.json`. Each entry is a path (or glob with a `*.ext` leaf) relative to the config file's directory.
+Add a `customRules` array to `svelint.config.json`. Each entry is a path (or glob with a `*.ext` leaf) relative to the config file's directory.
 
 ```json
 {
@@ -53,7 +53,7 @@ Required keys:
 - **`name`** — string. Prefix with `custom/` to avoid colliding with built-in rule names. Used when looking up severity / options in config.
 - **`run(ctx)`** — function. Called once per linted file. Inspect `ctx.ast` and call `ctx.diagnostic(...)` for each finding.
 
-Other keys (e.g. `meta`, `schema`) are ignored — you can include them for documentation but oxvelte won't read them.
+Other keys (e.g. `meta`, `schema`) are ignored — you can include them for documentation but svelint won't read them.
 
 ## The `ctx` object
 
@@ -90,7 +90,7 @@ It does **not** visit script or style content — those are in `ctx.ast.instance
 
 ## AST reference
 
-`ctx.ast` is the JSON projection of oxvelte's internal `SvelteAst`:
+`ctx.ast` is the JSON projection of svelint's internal `SvelteAst`:
 
 ```ts
 ctx.ast = {
@@ -211,7 +211,7 @@ export default {
 };
 ```
 
-`oxvelte.config.json`:
+`svelint.config.json`:
 
 ```json
 {
@@ -222,28 +222,28 @@ export default {
 Run:
 
 ```bash
-oxvelte lint src/
+svelint lint src/
 #   src/App.svelte
 #     3:1  warning  div elements must have a class attribute  custom/no-div-without-class
 ```
 
 A runnable copy of this rule lives at [`examples/custom-rules/no-div-without-class.js`](../examples/custom-rules/no-div-without-class.js).
 
-## Is oxvelte the right layer?
+## Is svelint the right layer?
 
 Before writing a custom rule, ask: **does this rule touch the Svelte template at all?**
 
-oxvelte custom rules only have access to template nodes (`Element`, `IfBlock`, `MustacheTag`, etc.). If your rule is purely about what's imported, exported, or called in the `<script>` block — `ImportDeclaration`, `ExportNamedDeclaration`, `CallExpression`, `Program:exit` — then **oxvelte is the wrong layer**. The script blocks are plain TypeScript files; a rule that only checks JS/TS semantics belongs in [oxlint's JS plugin API](https://oxc.rs/docs/guide/usage/linter/plugins) or as a standard ESLint rule targeting `*.ts` / `*.js`.
+svelint custom rules only have access to template nodes (`Element`, `IfBlock`, `MustacheTag`, etc.). If your rule is purely about what's imported, exported, or called in the `<script>` block — `ImportDeclaration`, `ExportNamedDeclaration`, `CallExpression`, `Program:exit` — then **svelint is the wrong layer**. The script blocks are plain TypeScript files; a rule that only checks JS/TS semantics belongs in [oxlint's JS plugin API](https://oxc.rs/docs/guide/usage/linter/plugins) or as a standard ESLint rule targeting `*.ts` / `*.js`.
 
 A quick rule of thumb:
 
 | Your rule checks… | Use |
 |---|---|
-| Template structure — elements, directives, mustache tags, control flow blocks | oxvelte custom rule |
+| Template structure — elements, directives, mustache tags, control flow blocks | svelint custom rule |
 | Imports, exports, call sites, variable declarations, type annotations | oxlint plugin / ESLint rule |
-| Both (e.g. a component that imports X must also use directive Y in its template) | oxvelte custom rule (template side) + oxlint plugin (script side) |
+| Both (e.g. a component that imports X must also use directive Y in its template) | svelint custom rule (template side) + oxlint plugin (script side) |
 
-`oxvelte migrate` will flag rules from your ESLint config that appear to be JS/TS-only and suggest the oxlint path.
+`svelint migrate` will flag rules from your ESLint config that appear to be JS/TS-only and suggest the oxlint path.
 
 ## Limitations
 

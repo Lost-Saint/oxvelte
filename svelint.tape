@@ -1,4 +1,4 @@
-Output assets/oxvelte.gif
+Output assets/svelint.gif
 Set FontSize 32
 Set Width 1200
 Set Height 900
@@ -22,7 +22,7 @@ Show
 
 Sleep 500ms
 
-Type "bench oxvelte"
+Type "bench svelint"
 Sleep 300ms
 Enter
 Sleep 24s

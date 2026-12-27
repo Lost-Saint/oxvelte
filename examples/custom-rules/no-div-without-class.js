@@ -1,6 +1,6 @@
 // Example custom rule: require a class attribute on all <div> elements.
 //
-// Add to oxvelte.config.json:
+// Add to svelint.config.json:
 //   { "customRules": ["./rules/no-div-without-class.js"] }
 
 export default {

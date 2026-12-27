@@ -8,7 +8,7 @@ pub mod custom_rules;
 
 #[cfg(test)]
 mod linter_fixture_tests {
-    use crate::config::OxvelteConfig;
+    use crate::config::SvelintConfig;
     use crate::linter::{LintDiagnostic, Linter, RuleConfig};
     use crate::parser;
 
@@ -259,7 +259,7 @@ mod linter_fixture_tests {
         let source = r#"<button type="button">Save</button>"#;
         let alloc = oxc::allocator::Allocator::default();
         let result = parser::parse(source, &alloc);
-        let config = OxvelteConfig::parse(
+        let config = SvelintConfig::parse(
             r#"{
                 "rules": {
                     "svelte/button-has-type": ["error", { "button": false }]

@@ -1,0 +1,159 @@
+name: npm release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to npm and create the GitHub release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release
+
+jobs:
+  plan:
+    if: "!inputs.publish || github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.release.outputs.matrix }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the release version and read the target matrix
+        id: release
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          version=$(node -p 'require("./npm/package.json").version')
+          commit=$GITHUB_SHA
+          if [[ "$PUBLISH" == true ]]; then
+            commit=$(git log -1 --first-parent --format=%H -S "\"version\": \"$version\"" -- npm/package.json)
+            if [[ -z "$commit" ]]; then
+              echo "::error::Could not find the commit that introduced version $version"
+              exit 1
+            fi
+            git checkout --detach "$commit"
+            node scripts/prepare-npm-release.mjs notes > /dev/null
+          fi
+          node scripts/sync-release-version.mjs --check
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(node scripts/prepare-npm-release.mjs matrix)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: npm/package.json
+      - name: Build the Rust executable
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release --features custom-rules --target "$TARGET"
+      - name: Pack npm tarballs and the standalone executable
+        run: |
+          binary=svelint
+          [[ "$PLATFORM" != win32-* ]] || binary=svelint.exe
+          node scripts/prepare-npm-release.mjs stage "$PLATFORM" "target/$TARGET/release/$binary"
+          mkdir -p dist/artifacts
+          npm pack ./dist/npm/native --ignore-scripts --pack-destination dist/artifacts
+          npm pack ./dist/npm/wrapper --ignore-scripts --pack-destination dist/artifacts
+          tar -czf "dist/artifacts/svelint-$VERSION-$TARGET.tar.gz" -C dist/npm/native "$binary" THIRD_PARTY_NOTICES
+      - name: Exercise the packed CLI with npm and Bun
+        run: bash scripts/smoke-npm-release.sh "$PLATFORM" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/artifacts/*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    if: inputs.publish
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist/artifacts
+      - run: node scripts/publish-npm-release.mjs dist/artifacts
+
+  github-release:
+    needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.plan.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: dist/artifacts
+      - name: Create the release from the published commit
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            tag_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq '.sha')
+            if [[ "$tag_commit" != "$RELEASE_COMMIT" ]]; then
+              echo "::error::$TAG already points to another commit"
+              exit 1
+            fi
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            exit 0
+          fi
+          node scripts/prepare-npm-release.mjs notes > dist/release-notes.md
+          gh release create "$TAG" dist/artifacts/*/*.tar.gz \
+            --target "$RELEASE_COMMIT" --title "svelint $TAG" --notes-file dist/release-notes.md

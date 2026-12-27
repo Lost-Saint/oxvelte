@@ -1,0 +1,7 @@
+module.exports = {
+  "darwin-arm64": { os: "darwin", cpu: "arm64", target: "aarch64-apple-darwin", runner: "macos-15" },
+  "darwin-x64": { os: "darwin", cpu: "x64", target: "x86_64-apple-darwin", runner: "macos-15-intel" },
+  "linux-arm64": { os: "linux", cpu: "arm64", libc: "glibc", target: "aarch64-unknown-linux-gnu", runner: "ubuntu-22.04-arm" },
+  "linux-x64": { os: "linux", cpu: "x64", libc: "glibc", target: "x86_64-unknown-linux-gnu", runner: "ubuntu-22.04" },
+  "win32-x64": { os: "win32", cpu: "x64", target: "x86_64-pc-windows-msvc", runner: "windows-2022" },
+};

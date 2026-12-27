@@ -1,5 +1,7 @@
 # Build
 /target
+/dist/
+node_modules/
 
 # Vendor (cloned by prepare.sh)
 /vendor/
@@ -23,11 +25,6 @@ test.log
 *.swp
 *.swo
 *~
-
-# npm platform binaries (staged by scripts/build-npm.sh)
-npm/@oxvelte/*/oxvelte
-npm/@oxvelte/*/oxvelte.exe
-npm/oxvelte/README.md
 
 # OS
 .DS_Store

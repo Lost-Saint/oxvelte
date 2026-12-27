@@ -1,42 +1,72 @@
 <p align="center">
-  <img src="assets/oxvelte.svg" alt="oxvelte logo" width="200">
+  <img src="assets/svelint-icon.svg" alt="" width="76" height="76">
+  <img src="assets/svelint-wordmark.svg" alt="svelint" width="257" height="76">
 </p>
 
-# oxvelte
+# svelint
 
-A Svelte linter written in Rust. Drop-in replacement for [eslint-plugin-svelte](https://github.com/sveltejs/eslint-plugin-svelte) — same rules, same diagnostics, **50-1000x faster**.
-
-<p align="center">
-  <img src="assets/compare.gif" alt="Side-by-side benchmark linting shadcn-svelte (1,603 files): eslint-plugin-svelte takes ~15s while oxvelte completes the same lint hundreds of times in the same window" width="900">
-</p>
+A native Svelte linter written in Rust. It checks component templates, reactivity, and SvelteKit conventions, with rules ported from [eslint-plugin-svelte](https://github.com/sveltejs/eslint-plugin-svelte).
 
 > **This codebase was written mainly with LLM assistance.**
 
+## Install
+
+### With Bun or npm
+
+After the first npm release, install the prebuilt CLI as a development dependency:
+
+```bash
+bun add -d svelint
+# or
+npm install -D svelint
+```
+
+Use `bunx svelint lint src/`, `npx svelint lint src/`, or `svelint lint src/` in a package script.
+The npm release includes custom rules and supports macOS (Intel and Apple Silicon), Linux with glibc 2.35 or newer (x64 and ARM64), and Windows x64.
+
+### From GitHub
+
+```bash
+cargo install --git https://github.com/Lost-Saint/oxvelte.git
+```
+
+### From source
+
+```bash
+git clone https://github.com/Lost-Saint/oxvelte.git svelint
+cd svelint
+cargo build --release
+```
+
+The binary will be at `./target/release/svelint`.
+
 ## Using with oxlint (recommended setup)
 
-The fastest way to lint a SvelteKit project is **oxlint + oxvelte** together. They handle different concerns with zero overlap:
+The fastest way to lint a SvelteKit project is **oxlint + svelint** together. They handle different concerns with zero overlap:
 
 | Tool | What it lints | File types |
 |------|--------------|------------|
 | [oxlint](https://oxc.rs/docs/guide/usage/linter) | General JS/TS rules (`no-unused-vars`, `no-console`, type checks, imports, etc.) | `.js`, `.ts`, `.svelte` (`<script>` blocks only) |
-| **oxvelte** | Svelte-specific rules (`infinite-reactive-loop`, `no-at-html-tags`, template issues, etc.) | `.svelte` |
+| **svelint** | Svelte-specific rules (`infinite-reactive-loop`, `no-at-html-tags`, template issues, etc.) | `.svelte` |
 
-oxlint can lint the JavaScript/TypeScript inside `.svelte` `<script>` blocks, but it does not lint Svelte templates, styles, or Svelte-specific component semantics. oxvelte covers that Svelte-specific layer: reactive patterns, template structure, style-related checks, and component conventions.
+oxlint can lint the JavaScript/TypeScript inside `.svelte` `<script>` blocks, but it does not lint Svelte templates, styles, or Svelte-specific component semantics. svelint covers that Svelte-specific layer: reactive patterns, template structure, style-related checks, and component conventions.
 
 ### Quick setup
 
-```bash
-# Install both
-npm install -D oxlint
-cargo install --git https://github.com/tolgaouz/oxvelte.git
+Once Svelint is available on npm, install both tools as development dependencies:
 
-# Add to package.json
+```bash
+bun add -d oxlint svelint
+# or
+npm install -D oxlint svelint
 ```
+
+Add a lint script to `package.json`:
 
 ```json
 {
   "scripts": {
-    "lint": "oxlint && oxvelte lint src/"
+    "lint": "oxlint && svelint lint src/"
   }
 }
 ```
@@ -45,30 +75,30 @@ That's it. Both tools work out of the box with zero config and sensible defaults
 
 ### Agent-assisted migration
 
-This repo also includes a `migrate-to-oxvelte` skill for the [skills](https://github.com/vercel-labs/skills) CLI. It guides agents through migrating from ESLint to the default `oxlint + oxvelte` stack, including custom-rule migration where possible.
+This repo also includes a `migrate-to-svelint` skill for the [skills](https://github.com/vercel-labs/skills) CLI. It guides agents through migrating from ESLint to the default `oxlint + svelint` stack, including custom-rule migration where possible.
 
 Install the skill from this repository:
 
 ```bash
-npx skills add tolgaouz/oxvelte --skill migrate-to-oxvelte
+npx skills add Lost-Saint/oxvelte --skill migrate-to-svelint
 ```
 
 For Codex:
 
 ```bash
-npx skills add tolgaouz/oxvelte --skill migrate-to-oxvelte -a codex -g
+npx skills add Lost-Saint/oxvelte --skill migrate-to-svelint -a codex -g
 ```
 
 To inspect available skills before installing:
 
 ```bash
-npx skills add tolgaouz/oxvelte --list
+npx skills add Lost-Saint/oxvelte --list
 ```
 
 Once the public skills registry indexes it, it can also be discovered with:
 
 ```bash
-npx skills find oxvelte
+npx skills find svelint
 ```
 
 ### Replacing eslint-plugin-svelte + ESLint
@@ -79,21 +109,21 @@ If you're migrating from the ESLint setup (`eslint-plugin-svelte` + `@eslint/js`
 |-------------|-------------|
 | `@eslint/js` (core JS rules) | `oxlint` |
 | `typescript-eslint` | `oxlint --tsconfig` |
-| `eslint-plugin-svelte` | **`oxvelte`** |
+| `eslint-plugin-svelte` | **`svelint`** |
 | `eslint-plugin-import` | `oxlint` (built-in `--import-plugin`) |
 
 ```bash
 # Before (ESLint, ~3-10 seconds)
 eslint src/
 
-# After (oxlint + oxvelte, ~200-400ms)
-oxlint && oxvelte lint src/
+# After (oxlint + svelint, ~200-400ms)
+oxlint && svelint lint src/
 ```
 
-If you have an existing eslint-plugin-svelte config, oxvelte can convert it:
+If you have an existing eslint-plugin-svelte config, svelint can convert it:
 
 ```bash
-oxvelte migrate eslint.config.js --write
+svelint migrate eslint.config.js --write
 ```
 
 ### Full SvelteKit example
@@ -103,8 +133,8 @@ For a typical SvelteKit project with TypeScript:
 ```json
 {
   "scripts": {
-    "lint": "oxlint --tsconfig tsconfig.json && oxvelte lint src/",
-    "lint:fix": "oxlint --fix --tsconfig tsconfig.json && oxvelte lint --fix src/"
+    "lint": "oxlint --tsconfig tsconfig.json && svelint lint src/",
+    "lint:fix": "oxlint --fix --tsconfig tsconfig.json && svelint lint --fix src/"
   },
   "devDependencies": {
     "oxlint": "^1.58.0"
@@ -122,8 +152,8 @@ For a typical SvelteKit project with TypeScript:
   }
 }
 
-# optional: configure oxvelte
-# oxvelte.config.json
+# optional: configure svelint
+# svelint.config.json
 {
   "rules": {
     "svelte/no-at-html-tags": "error"
@@ -145,47 +175,29 @@ Both tools return non-zero exit codes on errors, so they work naturally in CI:
 ```yaml
 # GitHub Actions
 - run: npx oxlint --tsconfig tsconfig.json
-- run: oxvelte lint src/
+- run: svelint lint src/
 ```
 
 For JSON output (useful for custom reporters or IDE integration):
 
 ```bash
 oxlint --format json
-oxvelte lint --json src/
+svelint lint --json src/
 ```
-
-## Install
-
-### From GitHub
-
-```bash
-cargo install --git https://github.com/tolgaouz/oxvelte.git
-```
-
-### From source
-
-```bash
-git clone https://github.com/tolgaouz/oxvelte.git
-cd oxvelte
-cargo build --release
-```
-
-The binary will be at `./target/release/oxvelte`.
 
 ## Usage
 
 ```bash
-oxvelte lint src/              # lint with recommended rules
-oxvelte lint --json src/       # JSON output
-oxvelte lint --fix src/        # auto-fix where supported
-oxvelte lint --all-rules src/  # run every rule that isn't deprecated
-oxvelte rules                  # list available rules
+svelint lint src/              # lint with recommended rules
+svelint lint --json src/       # JSON output
+svelint lint --fix src/        # auto-fix where supported
+svelint lint --all-rules src/  # run every rule that isn't deprecated
+svelint rules                  # list available rules
 ```
 
 ## Configuration
 
-Create `oxvelte.config.json` in your project root:
+Create `svelint.config.json` in your project root:
 
 ```json
 {
@@ -208,7 +220,9 @@ Create `oxvelte.config.json` in your project root:
 
 **Settings** configure framework-specific behavior. The `svelte.kit.files.routes` setting tells SvelteKit-aware rules where your route files live.
 
-Without a config file, oxvelte runs the **recommended** ruleset (same as eslint-plugin-svelte's `flat/recommended`). A config file adds to it: turn on more rules with a severity, or turn recommended ones `"off"`. A config file that can't be parsed is an error.
+Existing `oxvelte.config.json` files and `oxvelte-disable` comments still work. When both config files exist in the same directory, Svelint uses `svelint.config.json`.
+
+Without a config file, svelint runs the **recommended** ruleset (same as eslint-plugin-svelte's `flat/recommended`). A config file adds to it: turn on more rules with a severity, or turn recommended ones `"off"`. A config file that can't be parsed is an error.
 
 Rules that depend on the Svelte version use the installed `svelte` package, or the version in your `package.json`.
 
@@ -240,7 +254,7 @@ export default {
 };
 ```
 
-Rules run in an embedded [Boa](https://boajs.dev/) engine — no Node.js dependency, no IPC. Requires the `custom-rules` feature at build time (`cargo install … --features custom-rules`).
+Rules run in the embedded [Boa](https://boajs.dev/) JavaScript engine. The npm binaries include custom rules. For a Cargo install, enable the `custom-rules` feature with `--features custom-rules`.
 
 Full reference — AST shape, `ctx` API, auto-fix, limitations — in [`docs/custom-rules.md`](docs/custom-rules.md).
 
@@ -263,6 +277,14 @@ A few eslint-plugin-svelte rules are **not** implemented by design:
 
 These rules add latency with zero incremental value — your build step (or formatter) already catches them.
 
+## Benchmark
+
+This recording compares linting 1,603 Svelte files in shadcn-svelte with Svelint and eslint-plugin-svelte.
+
+<p align="center">
+  <img src="assets/compare.gif" alt="Side-by-side recording of Svelint and eslint-plugin-svelte linting shadcn-svelte" width="900">
+</p>
+
 ## Project structure
 
 ```
@@ -274,6 +296,10 @@ src/                    all Rust code
 Cargo.toml              dependencies
 README.md               you are here
 ```
+
+## Contributing
+
+For user-visible changes, run `bun install --cwd npm` and `bun run --cwd npm changeset`, then include the generated note in your PR. See [the release guide](docs/releasing.md) for the release and npm setup.
 
 ## License
 

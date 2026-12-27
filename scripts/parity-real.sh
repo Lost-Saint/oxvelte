@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare oxvelte against a testbed's own eslint: its config, installed
+# Compare svelint against a testbed's own eslint: its config, installed
 # eslint-plugin-svelte, and pinned Svelte version. No synthetic runner.
 #
 # Usage:
@@ -28,8 +28,8 @@ done
 
 TB="$ROOT/testbeds/$NAME"
 [ -d "$TB" ] || { echo "no such testbed: $TB" >&2; exit 1; }
-OXVELTE="$ROOT/target/release/oxvelte"
-[ -x "$OXVELTE" ] || { echo "build oxvelte first: cargo build --release" >&2; exit 1; }
+SVELINT="$ROOT/target/release/svelint"
+[ -x "$SVELINT" ] || { echo "build svelint first: cargo build --release" >&2; exit 1; }
 
 URL=""
 PIN="-"
@@ -134,9 +134,9 @@ echo "==> $N .svelte files"
 OUT_DIR="$ROOT/reports/parity-real"
 mkdir -p "$OUT_DIR"
 ES_JSON="$OUT_DIR/$NAME-eslint.json"
-OX_JSON="$OUT_DIR/$NAME-oxvelte.json"
+OX_JSON="$OUT_DIR/$NAME-svelint.json"
 ES_CFG_JSON="$OUT_DIR/$NAME-eslint-config.json"
-OX_CFG_JSON="$OUT_DIR/$NAME-oxvelte.config.json"
+OX_CFG_JSON="$OUT_DIR/$NAME-svelint.config.json"
 METADATA_JSON="$OUT_DIR/$NAME-metadata.json"
 
 classify_eslint_failure() {
@@ -284,7 +284,7 @@ if ! python3 - "$ES_CFG_JSON" "$OX_CFG_JSON" <<'PYEOF'
 import json
 import sys
 
-eslint_config_path, oxvelte_config_path = sys.argv[1:]
+eslint_config_path, svelint_config_path = sys.argv[1:]
 with open(eslint_config_path) as f:
     config = json.load(f)
 
@@ -297,7 +297,7 @@ out = {"rules": rules}
 if "settings" in config:
     out["settings"] = config["settings"]
 
-with open(oxvelte_config_path, "w") as f:
+with open(svelint_config_path, "w") as f:
     json.dump(out, f, indent=2, sort_keys=True)
     f.write("\n")
 PYEOF
@@ -343,12 +343,12 @@ then
 fi
 echo "   eslint: ${es_dur}s status=$eslint_status -> $(wc -c < "$ES_JSON") bytes"
 
-# --- run oxvelte with the resolved ESLint-derived config ----------------------
-echo "==> running oxvelte"
+# --- run svelint with the resolved ESLint-derived config ----------------------
+echo "==> running svelint"
 ox_start=$(date +%s)
 set +e
-"$OXVELTE" lint --all-rules --config "$OX_CFG_JSON" --json "${FILES[@]}" > "$OX_JSON" 2>"$OUT_DIR/$NAME-oxvelte.stderr"
-oxvelte_status=$?
+"$SVELINT" lint --all-rules --config "$OX_CFG_JSON" --json "${FILES[@]}" > "$OX_JSON" 2>"$OUT_DIR/$NAME-svelint.stderr"
+svelint_status=$?
 set -e
 ox_dur=$(( $(date +%s) - ox_start ))
 
@@ -360,12 +360,12 @@ path = sys.argv[1]
 with open(path) as f:
     text = f.read().strip()
 if not text:
-    raise SystemExit("oxvelte produced empty JSON output")
+    raise SystemExit("svelint produced empty JSON output")
 value = json.loads(text)
 if not isinstance(value, list):
-    raise SystemExit("oxvelte JSON output is not a diagnostic list")
+    raise SystemExit("svelint JSON output is not a diagnostic list")
 PYEOF
-echo "   oxvelte: ${ox_dur}s status=$oxvelte_status -> $(wc -c < "$OX_JSON") bytes"
+echo "   svelint: ${ox_dur}s status=$svelint_status -> $(wc -c < "$OX_JSON") bytes"
 
 # --- compare ------------------------------------------------------------------
 COMMIT="$(git -C "$TB" rev-parse HEAD 2>/dev/null || printf unknown)"
@@ -384,7 +384,7 @@ NODEEOF
 )"
 [ -n "$PLUGIN_VERSION" ] || PLUGIN_VERSION="unknown"
 
-python3 - "$NAME" "$TB" "$ES_JSON" "$OX_JSON" "$OUT_DIR" "$OX_CFG_JSON" "$METADATA_JSON" "$URL" "$COMMIT" "$SHALLOW" "$ESLINT_ROOT" "$PACKAGE_ROOT" "$ESLINT_VERSION" "$PLUGIN_VERSION" "$eslint_status" "$oxvelte_status" <<'PYEOF'
+python3 - "$NAME" "$TB" "$ES_JSON" "$OX_JSON" "$OUT_DIR" "$OX_CFG_JSON" "$METADATA_JSON" "$URL" "$COMMIT" "$SHALLOW" "$ESLINT_ROOT" "$PACKAGE_ROOT" "$ESLINT_VERSION" "$PLUGIN_VERSION" "$eslint_status" "$svelint_status" <<'PYEOF'
 import json
 import os
 import sys
@@ -406,7 +406,7 @@ from collections import defaultdict
     eslint_version,
     plugin_version,
     eslint_status,
-    oxvelte_status,
+    svelint_status,
 ) = sys.argv[1:]
 
 EXCLUDED = {
@@ -483,12 +483,12 @@ for k in fps:     stats[k[1]]["fp"] += 1
 for k in fns:     stats[k[1]]["fn"] += 1
 
 print()
-print(f"  {'rule':<48} {'eslint':>7} {'oxvelte':>7} {'match':>6} {'fp':>5} {'fn':>5}")
+print(f"  {'rule':<48} {'eslint':>7} {'svelint':>7} {'match':>6} {'fp':>5} {'fn':>5}")
 print(f"  {'-'*48} {'-'*7} {'-'*7} {'-'*6} {'-'*5} {'-'*5}")
 for r in sorted(stats):
     s = stats[r]
     print(f"  {r:<48} {s['es']:>7} {s['ox']:>7} {s['m']:>6} {s['fp']:>5} {s['fn']:>5}")
-print(f"\n  totals - eslint={len(es_keys)}  oxvelte={len(ox_keys)}  match={len(match)}  fp={len(fps)}  fn={len(fns)}")
+print(f"\n  totals - eslint={len(es_keys)}  svelint={len(ox_keys)}  match={len(match)}  fp={len(fps)}  fn={len(fns)}")
 
 discrepancies_path = os.path.join(out_dir, f"{name}-discrepancies.json")
 with open(discrepancies_path, "w") as f:
@@ -507,13 +507,13 @@ metadata = {
     "eslintVersion": eslint_version,
     "eslintPluginSvelteVersion": plugin_version,
     "eslintStatus": int(eslint_status),
-    "oxvelteStatus": int(oxvelte_status),
+    "svelintStatus": int(svelint_status),
     "enabledRules": sorted(enabled_rules),
     "excludedRules": sorted(EXCLUDED),
     "filesInScope": len(in_scope),
     "totals": {
         "eslint": len(es_keys),
-        "oxvelte": len(ox_keys),
+        "svelint": len(ox_keys),
         "match": len(match),
         "fp": len(fps),
         "fn": len(fns),

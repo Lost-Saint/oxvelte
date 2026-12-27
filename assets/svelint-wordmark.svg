@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 284 84" role="img" aria-labelledby="title">
+  <title id="title">svelint</title>
+  <style>
+    :root { color: #191919; }
+    @media (prefers-color-scheme: dark) {
+      :root { color: #f5f5f5; }
+    }
+  </style>
+  <g fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round">
+    <path id="s" d="M42 35a22 22 0 0 0-12-4c-9 0-14 4-14 10 0 13 28 6 28 20 0 7-6 11-15 11-6 0-12-2-16-6"/>
+    <path id="v" d="m56 32 17 39 20-49"/>
+    <path id="e" d="M104 50h32c0-11-6-19-16-19-11 0-17 9-17 21 0 12 7 20 19 20 6 0 11-2 15-5"/>
+    <path id="l" d="M155 13v58"/>
+    <path id="i" d="M176 32v39"/>
+    <path id="n" d="M197 71V32m0 14c0-9 7-15 15-15 9 0 14 6 14 15v25"/>
+    <path id="t" d="M250 20v39c0 9 4 13 11 13 4 0 7-1 10-3M240 33h29"/>
+  </g>
+  <circle cx="176" cy="18" r="4.55" fill="currentColor"/>
+</svg>

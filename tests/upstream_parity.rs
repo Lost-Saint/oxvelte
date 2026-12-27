@@ -9,11 +9,11 @@
 //! Print every mismatch for some rules with
 //! `PARITY_SHOW=no-unused-props cargo test --test upstream_parity -- --nocapture`.
 
-use oxvelte::linter::{apply_fixes, LintDiagnostic, Linter, RuleConfig};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use svelint::linter::{apply_fixes, LintDiagnostic, Linter, RuleConfig};
 
 const ROOT: &str = "fixtures/linter";
 const GAPS_FILE: &str = "fixtures/parity-gaps.txt";
@@ -125,7 +125,7 @@ fn lint(linter: &Linter, rule: &str, source: &str, path: &Path) -> Vec<LintDiagn
     let path = path.to_string_lossy();
     let mut diagnostics = if path.ends_with(".svelte") {
         let alloc = oxc::allocator::Allocator::default();
-        let parsed = oxvelte::parser::parse(source, &alloc);
+        let parsed = svelint::parser::parse(source, &alloc);
         linter.lint_with_config_and_path(&parsed.ast, source, config, &path)
     } else if path.ends_with(".svelte.js") || path.ends_with(".svelte.ts") {
         linter.lint_svelte_script_with_config_and_path(source, path.ends_with(".ts"), config, &path)

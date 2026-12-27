@@ -760,7 +760,7 @@ impl<'a> TemplateParser<'a> {
         let mut current_alternate: Option<Box<TemplateNode<'a>>> = None;
         let mut is_deepest = true;
         // Vendor's `{:else}` continuation does *not* push onto its parser
-        // stack — only `{#if}` and `{:else if}` do. Oxvelte pushes a
+        // stack — only `{#if}` and `{:else if}` do. Svelint pushes a
         // synthetic-else slot anyway so the dispatch loop has something to
         // hand exit_fragment to. When unwinding at EOF, that synthetic
         // slot is *above* what vendor considers topmost; the actual

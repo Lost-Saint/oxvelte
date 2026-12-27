@@ -1,4 +1,4 @@
-# oxvelte Rule Reference
+# svelint Rule Reference
 
 79 rules total. All use the same names and options as eslint-plugin-svelte.
 
@@ -93,9 +93,9 @@
 
 ## Intentionally excluded from eslint-plugin-svelte
 
-These rules exist in eslint-plugin-svelte but are NOT fully implemented in oxvelte:
+These rules exist in eslint-plugin-svelte but are NOT fully implemented in svelint:
 
-- **`valid-compile`** — oxvelte has a basic stub, but the full rule requires the Svelte compiler. Your build step already catches these errors.
+- **`valid-compile`** — svelint has a basic stub, but the full rule requires the Svelte compiler. Your build step already catches these errors.
 - **`no-unused-svelte-ignore`** — requires the Svelte compiler to know which diagnostics were suppressed. Svelte warns about this at build time.
 
 ## ESLint stack replacement mapping
@@ -104,5 +104,5 @@ These rules exist in eslint-plugin-svelte but are NOT fully implemented in oxvel
 |---------------|-------------|
 | `@eslint/js` (core JS rules) | `oxlint` |
 | `typescript-eslint` | `oxlint --tsconfig` |
-| `eslint-plugin-svelte` | **`oxvelte`** |
+| `eslint-plugin-svelte` | **`svelint`** |
 | `eslint-plugin-import` | `oxlint` (built-in import plugin) |

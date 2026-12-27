@@ -9,9 +9,9 @@ Read the rule implementation before moving dependencies.
 
 | Rule behavior | Migration target |
 |---|---|
-| Visits Svelte template nodes, attributes, directives, mustaches, blocks, or comments | oxvelte custom rule |
+| Visits Svelte template nodes, attributes, directives, mustaches, blocks, or comments | svelint custom rule |
 | Visits JS/TS imports, exports, declarations, calls, identifiers, types, or scopes | oxlint plugin |
-| Uses both Svelte template and JS/TS script semantics | split into oxvelte + oxlint rules |
+| Uses both Svelte template and JS/TS script semantics | split into svelint + oxlint rules |
 | Needs type-checker services, cross-file analysis, async I/O, or project graph state | keep a minimal ESLint fallback unless the user accepts a lossy migration |
 
 Do not silently drop a custom rule. If exact migration is not possible, preserve
@@ -30,19 +30,19 @@ Search for:
 
 Map configured rule IDs to the implementation file before editing config.
 
-## Porting to oxvelte custom rules
+## Porting to svelint custom rules
 
-Use oxvelte custom rules for template-aware rules. Create rule files under a
-project-local folder such as `oxvelte-rules/`.
+Use svelint custom rules for template-aware rules. Create rule files under a
+project-local folder such as `svelint-rules/`.
 
-`oxvelte.config.json`:
+`svelint.config.json`:
 
 ```json
 {
   "rules": {
     "custom/no-div-without-class": "error"
   },
-  "customRules": ["./oxvelte-rules/*.js"]
+  "customRules": ["./svelint-rules/*.js"]
 }
 ```
 
@@ -69,7 +69,7 @@ export default {
 };
 ```
 
-Available oxvelte custom-rule API:
+Available svelint custom-rule API:
 
 - `ctx.ast`: parsed Svelte AST
 - `ctx.source`: raw file text
@@ -90,15 +90,15 @@ Common AST fields:
   `RawMustacheTag`, `Comment`, `IfBlock`, `EachBlock`, `AwaitBlock`,
   `KeyBlock`, and `SnippetBlock`
 
-Expressions are raw strings in oxvelte custom rules, not JS AST nodes. If the
+Expressions are raw strings in svelint custom rules, not JS AST nodes. If the
 old ESLint rule depends on `context.getScope()`, `parserServices`, identifier
 resolution, import graphs, or TypeScript types, use the oxlint plugin path or
 keep a minimal ESLint fallback.
 
-Build/install oxvelte with custom rules enabled:
+Build/install svelint with custom rules enabled:
 
 ```bash
-cargo install --git https://github.com/tolgaouz/oxvelte.git --features custom-rules
+cargo install --git https://github.com/Lost-Saint/oxvelte.git --features custom-rules
 ```
 
 Without the feature, `customRules` is ignored.

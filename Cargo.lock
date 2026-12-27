@@ -1645,29 +1645,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxvelte"
-version = "0.3.0"
-dependencies = [
- "atty",
- "boa_engine",
- "clap",
- "cssparser",
- "insta",
- "miette",
- "oxc",
- "oxc_diagnostics",
- "precomputed-hash",
- "rayon",
- "regex",
- "rustc-hash",
- "selectors",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "thiserror",
-]
-
-[[package]]
 name = "parking_lot_core"
 version = "0.9.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2265,6 +2242,29 @@ name = "supports-unicode"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7401a30af6cb5818bb64852270bb722533397edcfc7344954a38f420819ece2"
+
+[[package]]
+name = "svelint"
+version = "0.3.0"
+dependencies = [
+ "atty",
+ "boa_engine",
+ "clap",
+ "cssparser",
+ "insta",
+ "miette",
+ "oxc",
+ "oxc_diagnostics",
+ "precomputed-hash",
+ "rayon",
+ "regex",
+ "rustc-hash",
+ "selectors",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "thiserror",
+]
 
 [[package]]
 name = "syn"

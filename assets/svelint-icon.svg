@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Svelint</title>
+  <rect x="8" y="8" width="112" height="112" rx="22" fill="#320e38"/>
+  <path fill="#faf3e5" d="M96 52H79a16 16 0 0 0-31 7h31a17 17 0 0 1 17 17c0 15-16 29-33 29-13 0-25-7-31-18l13-8c4 6 10 9 17 9 9 0 16-6 17-13H47a17 17 0 0 1-17-17c0-16 16-31 33-31 16 0 30 11 33 25Z"/>
+  <path fill="#ff5b22" d="M32 78h15v15H32z"/>
+</svg>

@@ -262,7 +262,7 @@ pub struct Linter {
 
 enum RuleConfigSource<'a> {
     Fixed(RuleConfig),
-    Project(&'a crate::config::OxvelteConfig),
+    Project(&'a crate::config::SvelintConfig),
 }
 
 impl RuleConfigSource<'_> {
@@ -303,7 +303,7 @@ impl Linter {
 
     /// Rules a project runs: the recommended set, or every active rule with
     /// `all_rules`, adjusted by what the config turns on or off.
-    pub fn for_config(config: &crate::config::OxvelteConfig, all_rules: bool) -> Self {
+    pub fn for_config(config: &crate::config::SvelintConfig, all_rules: bool) -> Self {
         let mut linter = Self::all();
         linter.rules.retain(|rule| {
             let name = rule.name();
@@ -356,7 +356,7 @@ impl Linter {
     pub fn lint_script_with_project_config(
         &self,
         source: &str,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
     ) -> Vec<LintDiagnostic> {
         self.lint_synthetic_script(
             source,
@@ -371,7 +371,7 @@ impl Linter {
     pub fn lint_script_with_project_config_and_path(
         &self,
         source: &str,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
         file_path: &str,
     ) -> Vec<LintDiagnostic> {
         let is_ts = is_ts_like_path(file_path);
@@ -419,7 +419,7 @@ impl Linter {
         &self,
         source: &str,
         is_ts: bool,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
     ) -> Vec<LintDiagnostic> {
         self.lint_synthetic_script(
             source,
@@ -435,7 +435,7 @@ impl Linter {
         &self,
         source: &str,
         is_ts: bool,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
         file_path: &str,
     ) -> Vec<LintDiagnostic> {
         self.lint_synthetic_script(
@@ -529,7 +529,7 @@ impl Linter {
         &self,
         ast: &'a SvelteAst<'a>,
         source: &'a str,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
     ) -> Vec<LintDiagnostic> {
         self.lint_impl(
             ast,
@@ -562,7 +562,7 @@ impl Linter {
         &self,
         ast: &'a SvelteAst<'a>,
         source: &'a str,
-        config: &crate::config::OxvelteConfig,
+        config: &crate::config::SvelintConfig,
         file_path: &str,
     ) -> Vec<LintDiagnostic> {
         self.lint_impl(
@@ -954,22 +954,22 @@ fn parse_range_token(token: &str) -> Option<(RangeOp, u8)> {
 //     /* eslint-disable */                    — all rules
 //     /* eslint-disable rule1, rule2 */       — specific rules
 //     /* oxlint-disable rule1 */
-//     /* oxvelte-disable rule1 */
+//     /* svelint-disable rule1 */
 //     /* eslint-enable */                     — re-enable
 //
 //   Next-line disable:
 //     // eslint-disable-next-line             — all rules
 //     // eslint-disable-next-line rule1       — specific rules
 //     // oxlint-disable-next-line rule1
-//     // oxvelte-disable-next-line rule1
+//     // svelint-disable-next-line rule1
 //     <!-- svelte-ignore rule1 rule2 -->      — template (next sibling)
 //     <!-- eslint-disable-next-line rule1 --> — template variant
-//     <!-- oxvelte-disable-next-line rule1 -->
+//     <!-- svelint-disable-next-line rule1 -->
 //
 //   Same-line disable:
 //     code // eslint-disable-line rule1
 //     code // oxlint-disable-line rule1
-//     code // oxvelte-disable-line rule1
+//     code // svelint-disable-line rule1
 
 /// A parsed ignore directive.
 #[derive(Debug)]
@@ -1035,7 +1035,7 @@ fn parse_directive_comment(
         return;
     }
 
-    let Some(rest) = ["eslint", "oxlint", "oxvelte"]
+    let Some(rest) = ["eslint", "oxlint", "svelint", "oxvelte"]
         .iter()
         .find_map(|tool| comment.strip_prefix(tool))
     else {

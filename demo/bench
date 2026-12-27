@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# bench — dispatcher for the oxvelte-vs-eslint demo.
+# bench — dispatcher for the svelint-vs-eslint demo.
 #
 # `bench eslint`  runs eslint once, writes its wall time to .race-time
-# `bench oxvelte` loops oxvelte for exactly that same duration
+# `bench svelint` loops svelint for exactly that same duration
 #
 # Both commands use identical character counts so VHS typing time matches,
 # making the stitched GIF end on the same frame.
@@ -19,17 +19,17 @@ case "$1" in
       --config eslint.config.js \
       --quiet
     ;;
-  oxvelte)
+  svelint)
     # Read eslint's wall time from the sync file.
     if [ -f "$RACE_TIME_FILE" ]; then
       DUR=$(cat "$RACE_TIME_FILE")
     else
       DUR=16
     fi
-    exec "$DEMO_DIR/loop-oxvelte.sh" "$DUR"
+    exec "$DEMO_DIR/loop-svelint.sh" "$DUR"
     ;;
   *)
-    echo "Usage: bench eslint|oxvelte" >&2
+    echo "Usage: bench eslint|svelint" >&2
     exit 1
     ;;
 esac

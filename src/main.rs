@@ -1,4 +1,4 @@
-use oxvelte::{linter, parser};
+use svelint::{linter, parser};
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "oxvelte",
+    name = "svelint",
     version,
     about = "A fast Svelte linter powered by oxc"
 )]
@@ -21,7 +21,7 @@ enum Command {
     Lint {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
-        /// Path to an oxvelte.config.json file.
+        /// Path to an svelint.config.json file.
         #[arg(long)]
         config: Option<PathBuf>,
         /// Run all rules instead of just recommended ones.
@@ -54,11 +54,11 @@ enum Command {
     },
     /// List all available lint rules.
     Rules,
-    /// Migrate an ESLint svelte config to oxvelte.config.json.
+    /// Migrate an ESLint svelte config to svelint.config.json.
     Migrate {
         /// Path to ESLint config file (.eslintrc.json, eslint.config.json, etc.)
         file: PathBuf,
-        /// Write output to oxvelte.config.json instead of stdout.
+        /// Write output to svelint.config.json instead of stdout.
         #[arg(long, short)]
         write: bool,
     },
@@ -119,7 +119,7 @@ impl DiagnosticSeverity {
 fn load_lint_config(
     search_dir: &std::path::Path,
     config_path: Option<&PathBuf>,
-) -> Result<(oxvelte::config::OxvelteConfig, PathBuf), String> {
+) -> Result<(svelint::config::SvelintConfig, PathBuf), String> {
     if let Some(path) = config_path {
         let path = if path.is_absolute() {
             path.clone()
@@ -130,7 +130,7 @@ fn load_lint_config(
         };
         let content = std::fs::read_to_string(&path)
             .map_err(|e| format!("Error reading config {}: {e}", path.display()))?;
-        let config = oxvelte::config::OxvelteConfig::parse(&content)
+        let config = svelint::config::SvelintConfig::parse(&content)
             .map_err(|e| format!("Error parsing config {}: {e}", path.display()))?;
         let config_dir = path
             .parent()
@@ -140,7 +140,7 @@ fn load_lint_config(
     }
 
     Ok((
-        oxvelte::config::OxvelteConfig::load(search_dir)?,
+        svelint::config::SvelintConfig::load(search_dir)?,
         search_dir.to_path_buf(),
     ))
 }
@@ -185,7 +185,7 @@ fn cmd_lint(
     {
         if !config.custom_rules.is_empty() {
             let custom =
-                oxvelte::custom_rules::load_custom_rules(&config.custom_rules, &config_dir);
+                svelint::custom_rules::load_custom_rules(&config.custom_rules, &config_dir);
             lint = lint.with_custom_rules(custom);
         }
     }
@@ -213,7 +213,7 @@ fn cmd_lint(
                 }
                 if source != original {
                     if let Err(e) = std::fs::write(path, &source) {
-                        eprintln!("oxvelte: could not write {}: {e}", path.display());
+                        eprintln!("svelint: could not write {}: {e}", path.display());
                         write_failed.store(true, Ordering::Relaxed);
                         diags = lint_source(&lint, &config, path, &original)?;
                         source = original;
@@ -320,7 +320,7 @@ const MAX_FIX_PASSES: usize = 10;
 /// Lint one file's text. Returns `None` if the parser or a rule panicked.
 fn lint_source(
     lint: &linter::Linter,
-    config: &oxvelte::config::OxvelteConfig,
+    config: &svelint::config::SvelintConfig,
     path: &std::path::Path,
     source: &str,
 ) -> Option<Vec<linter::LintDiagnostic>> {
@@ -338,13 +338,13 @@ fn lint_source(
         }
     }));
     if result.is_err() {
-        eprintln!("oxvelte: internal error linting {}", path.display());
+        eprintln!("svelint: internal error linting {}", path.display());
     }
     result.ok()
 }
 
 fn diagnostic_severity(
-    config: &oxvelte::config::OxvelteConfig,
+    config: &svelint::config::SvelintConfig,
     rule_name: &str,
 ) -> DiagnosticSeverity {
     let Some(entry) = config.rules.get(rule_name) else {
@@ -449,7 +449,7 @@ fn print_summary(
 }
 
 fn cmd_parse(file: &PathBuf, pretty: bool, format: &str) -> ExitCode {
-    use oxvelte::parser::serialize::{to_legacy_json, to_modern_json};
+    use svelint::parser::serialize::{to_legacy_json, to_modern_json};
 
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
@@ -529,14 +529,14 @@ fn cmd_convert_config(file: &PathBuf, write: bool) -> ExitCode {
         eprintln!("Note: JS config files are partially supported. Only inline JSON objects with svelte rules will be extracted.");
         eprintln!("For best results, export your ESLint config as JSON first:");
         eprintln!("  npx eslint --print-config yourfile.svelte > eslint-resolved.json");
-        eprintln!("  oxvelte convert-config eslint-resolved.json");
+        eprintln!("  svelint convert-config eslint-resolved.json");
         // Try to extract rules from JS — look for "svelte/" patterns
         extract_rules_from_js(&content)
     } else {
         content.clone()
     };
 
-    let config = match oxvelte::config::OxvelteConfig::from_eslint(&json_str) {
+    let config = match svelint::config::SvelintConfig::from_eslint(&json_str) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Error parsing config: {}", e);
@@ -556,13 +556,13 @@ fn cmd_convert_config(file: &PathBuf, write: bool) -> ExitCode {
     let output = config.to_json();
 
     if write {
-        match std::fs::write("oxvelte.config.json", &output) {
+        match std::fs::write("svelint.config.json", &output) {
             Ok(_) => {
-                eprintln!("Wrote oxvelte.config.json ({} rules)", config.rules.len());
+                eprintln!("Wrote svelint.config.json ({} rules)", config.rules.len());
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("Error writing oxvelte.config.json: {}", e);
+                eprintln!("Error writing svelint.config.json: {}", e);
                 ExitCode::from(1)
             }
         }
@@ -669,7 +669,7 @@ fn emit_custom_rule_hints(config_source: &str, config_dir: &std::path::Path) {
         match classify_rule_file(&source) {
             RuleLayer::JsTsOnly => {
                 eprintln!(
-                    "\nCustom rule file {} uses only JS/TS visitors — oxvelte is the wrong layer.",
+                    "\nCustom rule file {} uses only JS/TS visitors — svelint is the wrong layer.",
                     rel_path
                 );
                 eprintln!(
@@ -682,12 +682,12 @@ fn emit_custom_rule_hints(config_source: &str, config_dir: &std::path::Path) {
                     rel_path
                 );
                 eprintln!(
-                    "  Split it: template checks → oxvelte custom rule, script checks → oxlint plugin."
+                    "  Split it: template checks → svelint custom rule, script checks → oxlint plugin."
                 );
             }
             RuleLayer::SvelteTemplate => {
                 eprintln!(
-                    "\nCustom rule file {} uses Svelte template visitors — migrate to an oxvelte custom rule.",
+                    "\nCustom rule file {} uses Svelte template visitors — migrate to an svelint custom rule.",
                     rel_path
                 );
                 eprintln!("  See: docs/custom-rules.md");

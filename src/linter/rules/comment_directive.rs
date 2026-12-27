@@ -15,6 +15,6 @@ impl Rule for CommentDirective {
 
     fn run<'a>(&self, _ctx: &mut LintContext<'a>) {
         // Vendor stores HTML eslint-disable state in shared parser services.
-        // Oxvelte applies equivalent suppression centrally after all rules run.
+        // Svelint applies equivalent suppression centrally after all rules run.
     }
 }

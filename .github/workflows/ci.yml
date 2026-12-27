@@ -14,6 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
-      - run: cargo test --lib --features custom-rules
-      - run: cargo build --release
+      - run: node scripts/sync-release-version.mjs --check
+      - run: cargo test --locked
+      - run: cargo test --locked --lib --features custom-rules
+      - run: cargo build --locked --release

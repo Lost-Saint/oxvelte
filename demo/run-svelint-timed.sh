@@ -2,7 +2,7 @@
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$DIR")"
-OXVELTE="$ROOT/target/release/oxvelte"
+SVELINT="$ROOT/target/release/svelint"
 REPO="$ROOT/testbeds/shadcn-svelte"
 
 # Spinner + elapsed timer in background
@@ -23,12 +23,12 @@ spin() {
 spin &
 SPIN_PID=$!
 
-# Run oxvelte
+# Run svelint
 find "$REPO" -name "*.svelte" \
   -not -path "*/node_modules/*" \
   -not -path "*/.svelte-kit/*" \
   -not -path "*/build/*" \
-  -not -path "*/dist/*" 2>/dev/null | xargs "$OXVELTE" lint --json >/dev/null 2>&1 || true
+  -not -path "*/dist/*" 2>/dev/null | xargs "$SVELINT" lint --json >/dev/null 2>&1 || true
 
 kill $SPIN_PID 2>/dev/null
 wait $SPIN_PID 2>/dev/null || true

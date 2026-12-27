@@ -1,4 +1,4 @@
-//! Serialize oxvelte AST to the Svelte compiler's legacy JSON format.
+//! Serialize svelint AST to the Svelte compiler's legacy JSON format.
 //!
 //! This module converts our internal AST representation into `serde_json::Value`
 //! matching the expected output from the Svelte 4 compiler's parser, so we can

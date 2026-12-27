@@ -1,6 +1,6 @@
-//! Oxvelte configuration file support.
+//! Svelint configuration file support.
 //!
-//! Config file: `oxvelte.config.json` (project root)
+//! Config file: `svelint.config.json` (project root)
 //!
 //! ```json
 //! {
@@ -27,9 +27,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Parsed oxvelte configuration.
+/// Parsed svelint configuration.
 #[derive(Debug, Clone, Default)]
-pub struct OxvelteConfig {
+pub struct SvelintConfig {
     /// Rule name → (enabled, severity, options)
     pub rules: HashMap<String, RuleEntry>,
     /// Global settings (e.g. svelte.kit.files.routes)
@@ -53,8 +53,9 @@ impl RuleEntry {
     }
 }
 
-impl OxvelteConfig {
-    /// Load config from the nearest `oxvelte.config.json` walking up from `start_dir`.
+impl SvelintConfig {
+    /// Load the nearest Svelint config walking up from `start_dir`.
+    /// Prefer `svelint.config.json` over the legacy name in the same directory.
     /// Returns the default config when there is none, and an error when the file
     /// can't be read or parsed.
     pub fn load(start_dir: &Path) -> Result<Self, String> {
@@ -63,7 +64,9 @@ impl OxvelteConfig {
             .unwrap_or_else(|_| start_dir.to_path_buf());
         let Some(path) = start_dir
             .ancestors()
-            .map(|dir| dir.join("oxvelte.config.json"))
+            .flat_map(|dir| {
+                ["svelint.config.json", "oxvelte.config.json"].map(|filename| dir.join(filename))
+            })
             .find(|path| path.is_file())
         else {
             return Ok(Self::default());
@@ -148,7 +151,7 @@ impl OxvelteConfig {
         Ok(config)
     }
 
-    /// Serialize to oxvelte.config.json format.
+    /// Serialize to svelint.config.json format.
     pub fn to_json(&self) -> String {
         let mut obj = serde_json::Map::new();
 
@@ -233,7 +236,7 @@ fn normalize_severity(s: &str) -> String {
     }
 }
 
-fn merge_eslint_object(obj: &Value, config: &mut OxvelteConfig) {
+fn merge_eslint_object(obj: &Value, config: &mut SvelintConfig) {
     // Extract rules — only keep svelte/* rules
     if let Some(rules) = obj.get("rules").and_then(|v| v.as_object()) {
         for (name, val) in rules {
@@ -274,7 +277,7 @@ mod tests {
     #[test]
     fn test_parse_simple() {
         let json = r#"{ "rules": { "svelte/no-at-html-tags": "error" } }"#;
-        let config = OxvelteConfig::parse(json).unwrap();
+        let config = SvelintConfig::parse(json).unwrap();
         assert_eq!(config.rules["svelte/no-at-html-tags"].severity, "error");
         assert!(!config.is_rule_off("svelte/no-at-html-tags"));
     }
@@ -282,7 +285,7 @@ mod tests {
     #[test]
     fn test_parse_with_options() {
         let json = r#"{ "rules": { "svelte/button-has-type": ["warn", { "button": false }] } }"#;
-        let config = OxvelteConfig::parse(json).unwrap();
+        let config = SvelintConfig::parse(json).unwrap();
         let entry = &config.rules["svelte/button-has-type"];
         assert_eq!(entry.severity, "warn");
         assert!(entry.options.is_some());
@@ -295,7 +298,7 @@ mod tests {
     #[test]
     fn test_parse_preserves_multiple_options() {
         let json = r#"{ "rules": { "svelte/example": ["error", "always", { "except": true }] } }"#;
-        let config = OxvelteConfig::parse(json).unwrap();
+        let config = SvelintConfig::parse(json).unwrap();
         assert_eq!(
             config.rule_config("svelte/example").options,
             Some(serde_json::json!(["always", { "except": true }]))
@@ -305,7 +308,7 @@ mod tests {
     #[test]
     fn test_parse_off() {
         let json = r#"{ "rules": { "svelte/no-inline-styles": "off" } }"#;
-        let config = OxvelteConfig::parse(json).unwrap();
+        let config = SvelintConfig::parse(json).unwrap();
         assert!(config.is_rule_off("svelte/no-inline-styles"));
     }
 
@@ -322,7 +325,7 @@ mod tests {
                 "svelte": { "kit": { "files": { "routes": "src/routes" } } }
             }
         }"#;
-        let config = OxvelteConfig::from_eslint(json).unwrap();
+        let config = SvelintConfig::from_eslint(json).unwrap();
         // Only svelte rules kept
         assert_eq!(config.rules.len(), 2);
         assert!(config.rules.contains_key("svelte/no-at-html-tags"));
@@ -335,9 +338,9 @@ mod tests {
     #[test]
     fn test_roundtrip() {
         let json = r#"{ "rules": { "svelte/no-at-html-tags": "error", "svelte/button-has-type": ["warn", { "button": false }] } }"#;
-        let config = OxvelteConfig::parse(json).unwrap();
+        let config = SvelintConfig::parse(json).unwrap();
         let output = config.to_json();
-        let reparsed = OxvelteConfig::parse(&output).unwrap();
+        let reparsed = SvelintConfig::parse(&output).unwrap();
         assert_eq!(reparsed.rules.len(), 2);
     }
 }

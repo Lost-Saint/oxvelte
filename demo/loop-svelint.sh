@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# loop-oxvelte.sh — run oxvelte repeatedly for N seconds, printing each run's time.
-# Usage: loop-oxvelte.sh [duration_seconds]
+# loop-svelint.sh — run svelint repeatedly for N seconds, printing each run's time.
+# Usage: loop-svelint.sh [duration_seconds]
 
 DEMO_DIR="$(cd "$(dirname "$0")" && pwd)"
-export OXVELTE_BIN="$(dirname "$DEMO_DIR")/target/release/oxvelte"
+export SVELINT_BIN="$(dirname "$DEMO_DIR")/target/release/svelint"
 
 exec python3 - "$@" <<'PY'
 import os
@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-OXVELTE = os.environ["OXVELTE_BIN"]
+SVELINT = os.environ["SVELINT_BIN"]
 duration = float(sys.argv[1]) if len(sys.argv) > 1 else 25.0
 start = time.time()
 count = 0
@@ -21,7 +21,7 @@ try:
         count += 1
         t0 = time.time()
         subprocess.run(
-            [OXVELTE, "lint", ".", "--quiet"],
+            [SVELINT, "lint", ".", "--quiet"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

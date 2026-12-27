@@ -1,6 +1,6 @@
 //! Custom rule support via embedded JavaScript engine (boa).
 //!
-//! Users write lint rules in JavaScript and reference them in `oxvelte.config.json`:
+//! Users write lint rules in JavaScript and reference them in `svelint.config.json`:
 //!
 //! ```json
 //! { "customRules": ["./rules/*.js"] }
@@ -49,7 +49,7 @@ impl Rule for ScriptRule {
 
     fn run(&self, ctx: &mut LintContext) {
         if let Err(e) = self.run_js(ctx) {
-            eprintln!("oxvelte: error in custom rule {}: {}", self.name, e);
+            eprintln!("svelint: error in custom rule {}: {}", self.name, e);
         }
     }
 }
@@ -193,14 +193,14 @@ pub fn load_custom_rules(patterns: &[String], config_dir: &Path) -> Vec<Box<dyn 
         match load_rule_file(&path) {
             Ok(rule) => {
                 eprintln!(
-                    "oxvelte: loaded custom rule \"{}\" from {}",
+                    "svelint: loaded custom rule \"{}\" from {}",
                     rule.name,
                     path.display()
                 );
                 rules.push(Box::new(rule));
             }
             Err(e) => {
-                eprintln!("oxvelte: error loading {}: {}", path.display(), e);
+                eprintln!("svelint: error loading {}: {}", path.display(), e);
             }
         }
     }

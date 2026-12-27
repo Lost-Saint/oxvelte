@@ -14,9 +14,9 @@ Options:
   --format <modern|legacy>     AST format to compare. Default: modern.
   --loose                      Pass loose=true to the vendor Svelte parser.
   --vendor <path>              Path to the Svelte vendor clone. Default: vendors/svelte.
-  --oxvelte-only               Only run Oxvelte and print its JSON.
+  --svelint-only               Only run Svelint and print its JSON.
   --vendor-only                Only run vendor Svelte and print its JSON.
-  --write-oxvelte <path>       Write Oxvelte JSON to a file.
+  --write-svelint <path>       Write Svelint JSON to a file.
   --write-vendor <path>        Write vendor JSON to a file.
   --help                       Show this help.
 
@@ -31,9 +31,9 @@ function parseArgs(argv) {
     format: 'modern',
     loose: false,
     vendor: path.join(repoRoot, 'vendors', 'svelte'),
-    oxvelteOnly: false,
+    svelintOnly: false,
     vendorOnly: false,
-    writeOxvelte: null,
+    writeSvelint: null,
     writeVendor: null,
     input: null,
   };
@@ -49,12 +49,12 @@ function parseArgs(argv) {
       options.loose = true;
     } else if (arg === '--vendor') {
       options.vendor = path.resolve(argv[++i]);
-    } else if (arg === '--oxvelte-only') {
-      options.oxvelteOnly = true;
+    } else if (arg === '--svelint-only') {
+      options.svelintOnly = true;
     } else if (arg === '--vendor-only') {
       options.vendorOnly = true;
-    } else if (arg === '--write-oxvelte') {
-      options.writeOxvelte = path.resolve(argv[++i]);
+    } else if (arg === '--write-svelint') {
+      options.writeSvelint = path.resolve(argv[++i]);
     } else if (arg === '--write-vendor') {
       options.writeVendor = path.resolve(argv[++i]);
     } else if (arg.startsWith('--')) {
@@ -72,14 +72,14 @@ function parseArgs(argv) {
   if (!options.input) {
     throw new Error('Missing input.svelte path');
   }
-  if (options.oxvelteOnly && options.vendorOnly) {
-    throw new Error('--oxvelte-only and --vendor-only are mutually exclusive');
+  if (options.svelintOnly && options.vendorOnly) {
+    throw new Error('--svelint-only and --vendor-only are mutually exclusive');
   }
 
   return options;
 }
 
-function parseOxvelte(input, format) {
+function parseSvelint(input, format) {
   const result = spawnSync(
     'cargo',
     ['run', '--quiet', '--', 'parse', input, '--format', format],
@@ -91,13 +91,13 @@ function parseOxvelte(input, format) {
   );
 
   if (result.status !== 0) {
-    throw new Error(`Oxvelte parse failed:\n${result.stderr || result.stdout}`);
+    throw new Error(`Svelint parse failed:\n${result.stderr || result.stdout}`);
   }
 
   try {
     return JSON.parse(result.stdout);
   } catch (error) {
-    throw new Error(`Oxvelte output was not valid JSON: ${error.message}\n${result.stdout}`);
+    throw new Error(`Svelint output was not valid JSON: ${error.message}\n${result.stdout}`);
   }
 }
 
@@ -204,25 +204,25 @@ function printJson(value) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
 
-  let oxvelteJson = null;
+  let svelintJson = null;
   let vendorJson = null;
 
   if (!options.vendorOnly) {
-    oxvelteJson = parseOxvelte(options.input, options.format);
-    if (options.writeOxvelte) {
-      writeFileSync(options.writeOxvelte, `${JSON.stringify(oxvelteJson, null, 2)}\n`);
+    svelintJson = parseSvelint(options.input, options.format);
+    if (options.writeSvelint) {
+      writeFileSync(options.writeSvelint, `${JSON.stringify(svelintJson, null, 2)}\n`);
     }
   }
 
-  if (!options.oxvelteOnly) {
+  if (!options.svelintOnly) {
     vendorJson = await parseVendor(options.input, options);
     if (options.writeVendor) {
       writeFileSync(options.writeVendor, `${JSON.stringify(vendorJson, null, 2)}\n`);
     }
   }
 
-  if (options.oxvelteOnly) {
-    printJson(oxvelteJson);
+  if (options.svelintOnly) {
+    printJson(svelintJson);
     return;
   }
 
@@ -232,7 +232,7 @@ async function main() {
   }
 
   const expected = stable(vendorJson);
-  const actual = stable(oxvelteJson);
+  const actual = stable(svelintJson);
   const diffs = jsonDiff(expected, actual);
   if (diffs.length > 0) {
     console.error(`Parser parity mismatch (${diffs.length} shown, max 50):`);
