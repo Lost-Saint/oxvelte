@@ -164,6 +164,12 @@ fn build_linter(
 
 /// Point out parts of the config that have no effect, which are usually typos.
 fn warn_about_unused_config(config: &SvelintConfig, linter: &Linter) {
+    if let Some(path) = &config.ignored_file {
+        eprintln!(
+            "svelint: warning: ignoring {}: rename it to {CONFIG_FILE_NAME}",
+            path.display()
+        );
+    }
     for key in &config.unknown_keys {
         eprintln!("svelint: warning: unknown config key `{key}`");
     }

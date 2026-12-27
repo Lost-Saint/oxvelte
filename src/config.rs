@@ -31,6 +31,9 @@ use thiserror::Error;
 
 pub const CONFIG_FILE_NAME: &str = "svelint.config.json";
 
+/// The config file's name from when svelint was called oxvelte.
+const OLD_CONFIG_FILE_NAME: &str = "oxvelte.config.json";
+
 /// Why a config can't be used.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -99,6 +102,8 @@ pub struct SvelintConfig {
     pub custom_rules: Vec<String>,
     /// Top-level keys that mean nothing to svelint, most likely typos.
     pub unknown_keys: Vec<String>,
+    /// A config that `load` passed over because it still has the old file name.
+    pub ignored_file: Option<PathBuf>,
 }
 
 /// A single rule's configuration.
@@ -130,11 +135,23 @@ impl SvelintConfig {
         let start_dir = start_dir
             .canonicalize()
             .unwrap_or_else(|_| start_dir.to_path_buf());
-        start_dir
-            .ancestors()
-            .map(|dir| dir.join(CONFIG_FILE_NAME))
-            .find(|path| path.is_file())
-            .map_or_else(|| Ok(Self::default()), |path| Self::read(&path))
+        let mut ignored_file = None;
+        for dir in start_dir.ancestors() {
+            let path = dir.join(CONFIG_FILE_NAME);
+            if path.is_file() {
+                return Ok(Self {
+                    ignored_file,
+                    ..Self::read(&path)?
+                });
+            }
+            if ignored_file.is_none() {
+                ignored_file = Some(dir.join(OLD_CONFIG_FILE_NAME)).filter(|path| path.is_file());
+            }
+        }
+        Ok(Self {
+            ignored_file,
+            ..Self::default()
+        })
     }
 
     /// Read the config file at `path`.
@@ -165,6 +182,7 @@ impl SvelintConfig {
             settings: raw.settings,
             custom_rules: raw.custom_rules,
             unknown_keys: raw.unknown.into_keys().collect(),
+            ignored_file: None,
         })
     }
 

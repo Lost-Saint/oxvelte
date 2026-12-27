@@ -582,6 +582,28 @@ fn config_mistakes_are_pointed_out() {
 }
 
 #[test]
+fn configs_with_the_old_file_name_are_pointed_out() {
+    let config = r#"{ "rules": { "svelte/button-has-type": "error" } }"#;
+    let project = Project::new(
+        "config-old-name",
+        &[("A.svelte", BUTTON), ("oxvelte.config.json", config)],
+    );
+    let output = project.lint(&[]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(stderr(&output).contains("oxvelte.config.json: rename it to svelint.config.json"));
+
+    // Asking for it by name, or renaming it, is fine.
+    let path = project.0.join("oxvelte.config.json");
+    let output = project.lint(&["--config", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!stderr(&output).contains("rename"));
+    std::fs::rename(path, project.0.join("svelint.config.json")).unwrap();
+    let output = project.lint(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!stderr(&output).contains("rename"));
+}
+
+#[test]
 fn custom_rules_are_never_silently_ignored() {
     let config = r#"{ "customRules": ["./missing.js"] }"#;
     let project = Project::new(
