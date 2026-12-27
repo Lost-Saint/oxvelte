@@ -8,18 +8,18 @@
 //!
 //! Parentheses are dropped from this AST to match the ESTree shape upstream sees.
 
-use super::reference_tracker::{track_imports, Trace};
+use super::reference_tracker::{Trace, track_imports};
 use super::static_value::static_value;
 use crate::ast::{
     Attribute, AttributeValue, AwaitBlock, DirectiveKind, EachBlock, Element, Fragment, IfBlock,
     SnippetBlock, SvelteAst, TemplateNode,
 };
 use oxc::allocator::Allocator;
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty, CallExpression,
     Expression, IdentifierReference, ImportOrExportKind, Statement,
 };
-use oxc::ast::AstKind;
 use oxc::parser::{ParseOptions, Parser};
 use oxc::semantic::{NodeId, Reference, ReferenceId, Semantic, SymbolId};
 use oxc::span::{GetSpan, SourceType, Span};

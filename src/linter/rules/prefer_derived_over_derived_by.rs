@@ -2,13 +2,13 @@
 //! 🔧 Fixable
 
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     ArrowFunctionExpression, CallExpression, Comment, Expression, Function, FunctionBody,
     IdentifierReference, NewTarget, Program, Statement, TSType, TSTypeAnnotation, ThisExpression,
 };
-use oxc::ast_visit::{walk, Visit};
+use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
 use oxc::span::{GetSpan, SourceType, Span};
 use oxc::syntax::scope::ScopeFlags;

@@ -2,7 +2,7 @@
 
 use super::attribute_parts::is_shorthand_attribute;
 use crate::ast::{Attribute, AttributeValue, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 
 pub struct ButtonHasType;
 

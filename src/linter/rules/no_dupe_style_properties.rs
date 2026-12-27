@@ -3,7 +3,7 @@
 
 use super::style_attribute::style_property_groups;
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
 

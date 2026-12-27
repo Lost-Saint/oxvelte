@@ -8,8 +8,8 @@ use super::sveltekit::{
     path_references, uses_kit,
 };
 use crate::ast::{Attribute, TemplateNode};
-use crate::linter::component_program::{value_start, ComponentProgram, ValueStart};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::component_program::{ComponentProgram, ValueStart, value_start};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::ast::ast::Expression;
 use oxc::span::{GetSpan, Span};
 use rustc_hash::FxHashSet;

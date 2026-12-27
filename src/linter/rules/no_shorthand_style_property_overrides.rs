@@ -3,7 +3,7 @@
 
 use super::style_attribute::{style_property_groups, vendor_prefix};
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use rustc_hash::FxHashSet;
 
 pub struct NoShorthandStylePropertyOverrides;

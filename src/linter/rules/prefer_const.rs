@@ -7,12 +7,12 @@
 
 use crate::linter::component_program::ComponentProgram;
 use crate::linter::{Fix, LintContext, Rule};
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     AssignmentExpression, AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty,
     BindingPattern, Expression, IdentifierReference, ModuleExportName, VariableDeclaration,
     VariableDeclarationKind,
 };
-use oxc::ast::AstKind;
 use oxc::semantic::{NodeId, Semantic, SymbolId};
 use oxc::span::{GetSpan, Span};
 use std::collections::{HashMap, HashSet};

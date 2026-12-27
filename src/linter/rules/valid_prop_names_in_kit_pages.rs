@@ -4,8 +4,8 @@
 
 use super::sveltekit::route_component;
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{BindingPattern, Expression, PropertyKey, VariableDeclarator};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{BindingPattern, Expression, PropertyKey, VariableDeclarator};
 use oxc::semantic::{NodeId, Semantic};
 use oxc::span::Span;
 

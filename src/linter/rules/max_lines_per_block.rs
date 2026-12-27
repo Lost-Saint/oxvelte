@@ -2,7 +2,7 @@
 
 use super::postcss::{self, Syntax, TokenKind};
 use crate::ast::{ElementKind, SvelteSpecial, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use crate::parser::expression::parse_template_expression;
 use oxc::allocator::Allocator;
 use oxc::span::Span;

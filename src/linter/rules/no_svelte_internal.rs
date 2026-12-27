@@ -2,8 +2,8 @@
 //! ⭐ Recommended
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::Expression;
 use oxc::ast::AstKind;
+use oxc::ast::ast::Expression;
 use oxc::span::Span;
 
 pub struct NoSvelteInternal;

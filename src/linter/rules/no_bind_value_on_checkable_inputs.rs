@@ -1,11 +1,11 @@
 //! `svelte/no-bind-value-on-checkable-inputs` — disallow useless `bind:value` on
 //! `<input type="checkbox">` and `<input type="radio">`.
 
-use super::static_value::{static_value, StaticValue};
+use super::static_value::{StaticValue, static_value};
 use crate::ast::{
     Attribute, AttributeValue, AttributeValuePart, DirectiveKind, Element, TemplateNode,
 };
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::semantic::Semantic;
 
 pub struct NoBindValueOnCheckableInputs;
@@ -25,8 +25,12 @@ impl Rule for NoBindValueOnCheckableInputs {
                 return;
             }
             let message = match input_type(el, semantic).as_deref() {
-                Some("checkbox") => "`bind:value` does not work on checkbox inputs. Did you mean `bind:checked` or `bind:group`?",
-                Some("radio") => "`bind:value` does not work on radio inputs. Did you mean `bind:group`?",
+                Some("checkbox") => {
+                    "`bind:value` does not work on checkbox inputs. Did you mean `bind:checked` or `bind:group`?"
+                }
+                Some("radio") => {
+                    "`bind:value` does not work on radio inputs. Did you mean `bind:group`?"
+                }
                 _ => return,
             };
             let bind_value = el.attributes.iter().find_map(|attr| match attr {

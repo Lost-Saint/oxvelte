@@ -2,11 +2,11 @@
 //! `ReferenceTracker` from `@eslint-community/eslint-utils`.
 
 use super::static_value::static_value;
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     AssignmentTarget, AssignmentTargetMaybeDefault, AssignmentTargetProperty, BindingPattern,
     Expression, IdentifierReference, ImportDeclarationSpecifier, PropertyKey, Statement,
 };
-use oxc::ast::AstKind;
 use oxc::semantic::{NodeId, Semantic, SymbolId};
 use oxc::span::{GetSpan, Span};
 

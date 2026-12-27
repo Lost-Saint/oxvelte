@@ -8,6 +8,7 @@
 use super::store_types::local_import;
 use crate::linter::LintContext;
 use oxc::allocator::Allocator;
+use oxc::ast::StaticPropertyName;
 use oxc::ast::ast::{
     BindingPattern, Class, ClassElement, Declaration, ExportSpecifier, Expression,
     FormalParameters, ImportDeclarationSpecifier, MethodDefinitionKind, Program, Statement,
@@ -15,7 +16,6 @@ use oxc::ast::ast::{
     TSSignature, TSType, TSTypeAliasDeclaration, TSTypeAnnotation, TSTypeName,
     TSTypeOperatorOperator, TSTypeParameterDeclaration, TSTypeParameterInstantiation,
 };
-use oxc::ast::StaticPropertyName;
 use oxc::codegen::{Codegen, Context, Gen};
 use oxc::parser::Parser;
 use oxc::span::{SourceType, Span};
@@ -320,11 +320,11 @@ impl<'a> TypeResolver<'a> {
             _ if depth > MAX_DEPTH => Shape::Unknown,
             Ty::Node(node, scope) => return self.resolve_node(node, scope, depth + 1),
             Ty::Heritage { name, args, scope } => {
-                return self.resolve_reference(name, *args, scope, depth + 1)
+                return self.resolve_reference(name, *args, scope, depth + 1);
             }
             Ty::Union(parts) => return self.combined(parts, " | ", Shape::Union, depth + 1),
             Ty::Intersection(parts) => {
-                return self.combined(parts, " & ", Shape::Intersection, depth + 1)
+                return self.combined(parts, " & ", Shape::Intersection, depth + 1);
             }
             Ty::Undefined => Shape::NoValue,
             Ty::Opaque => Shape::Opaque,
@@ -367,7 +367,7 @@ impl<'a> TypeResolver<'a> {
         };
         let shape = match node {
             TSType::TSParenthesizedType(inner) => {
-                return self.resolve_node(&inner.type_annotation, scope, depth)
+                return self.resolve_node(&inner.type_annotation, scope, depth);
             }
             TSType::TSTypeReference(reference) => match &reference.type_name {
                 TSTypeName::IdentifierReference(id) => {
@@ -416,7 +416,7 @@ impl<'a> TypeResolver<'a> {
             TSType::TSTypeOperatorType(operator)
                 if operator.operator == TSTypeOperatorOperator::Readonly =>
             {
-                return self.resolve_node(&operator.type_annotation, scope, depth)
+                return self.resolve_node(&operator.type_annotation, scope, depth);
             }
             TSType::TSBigIntKeyword(_)
             | TSType::TSBooleanKeyword(_)
@@ -457,13 +457,13 @@ impl<'a> TypeResolver<'a> {
                 return Resolved {
                     shape: Shape::Unknown,
                     display,
-                }
+                };
             }
             Lookup::NotTypeScript => {
                 return Resolved {
                     shape: Shape::Any,
                     display,
-                }
+                };
             }
             Lookup::NotDeclared => {
                 let args: Vec<Ty<'a>> = args
@@ -907,7 +907,7 @@ impl<'a> TypeResolver<'a> {
         }
         let found = match module.exports.get(name) {
             Some((local, Some(source))) => {
-                return self.lookup_export(&self.import(module, source)?, local, depth + 1)
+                return self.lookup_export(&self.import(module, source)?, local, depth + 1);
             }
             Some((local, None)) => self.lookup(module, local, depth),
             None => self.lookup(module, name, depth),

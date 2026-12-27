@@ -1,10 +1,10 @@
 //! `svelte/prefer-style-directive` — prefer `style:` directives over `style` attributes.
 //! 🔧 Fixable
 
-use super::attribute_parts::{merge_edits, value_parts, TemplateExpression, ValuePart};
-use super::style_declarations::{parse_style, StyleDeclaration, StyleNode};
+use super::attribute_parts::{TemplateExpression, ValuePart, merge_edits, value_parts};
+use super::style_declarations::{StyleDeclaration, StyleNode, parse_style};
 use crate::ast::{Attribute, DirectiveKind, Element, ElementKind, SvelteSpecial, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::ast::ast::Expression;
 use oxc::span::{GetSpan, Span};
 
@@ -115,11 +115,7 @@ fn directive_quote(source: &str, value: Span, mustaches: &[Span]) -> char {
             .iter()
             .any(|m| m.start <= offset && offset < m.end)
     });
-    if has_double_quote {
-        '\''
-    } else {
-        '"'
-    }
+    if has_double_quote { '\'' } else { '"' }
 }
 
 /// Take node `index` out of the attribute and put `directive` next to it.

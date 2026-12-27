@@ -3,7 +3,7 @@
 
 use super::attribute_parts::{merge_edits, sole_expression};
 use crate::ast::{Attribute, AttributeValue, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::span::Span;
 
 pub struct ShorthandDirective;

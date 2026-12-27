@@ -1,9 +1,9 @@
 //! `svelte/prefer-class-directive` — prefer class directives over ternary class attributes.
 //! 🔧 Fixable
 
-use super::attribute_parts::{merge_edits, value_parts, TemplateExpression, ValuePart};
+use super::attribute_parts::{TemplateExpression, ValuePart, merge_edits, value_parts};
 use crate::ast::{Attribute, ElementKind, SvelteSpecial, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::ast::ast::{ConditionalExpression, Expression};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::operator::{BinaryOperator, UnaryOperator};

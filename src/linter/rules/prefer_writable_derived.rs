@@ -2,8 +2,8 @@
 //! ⭐ Recommended 💡
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{Argument, AssignmentTarget, Expression, Statement};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Argument, AssignmentTarget, Expression, Statement};
 use oxc::span::Span;
 use oxc::syntax::operator::AssignmentOperator;
 

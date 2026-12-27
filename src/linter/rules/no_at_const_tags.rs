@@ -2,7 +2,7 @@
 //! 🔧 Fixable
 
 use crate::ast::{ConstTag, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{Expression, Statement};
 use oxc::parser::Parser;

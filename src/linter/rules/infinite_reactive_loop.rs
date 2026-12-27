@@ -13,8 +13,8 @@
 //! so the microtask-loop heuristic no longer applies. Gated via `ctx.is_runes`.
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::*;
 use oxc::ast::AstKind;
+use oxc::ast::ast::*;
 use oxc::ast_visit::Visit;
 use oxc::semantic::{NodeId, Semantic, SymbolId};
 use oxc::span::{GetSpan, Span};

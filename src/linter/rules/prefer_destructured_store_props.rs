@@ -1,10 +1,10 @@
 //! `svelte/prefer-destructured-store-props` — prefer destructuring store props.
 //! 💡 Has suggestion
 
-use super::component_model::{store_name, ComponentModel, Origin, RUNES};
+use super::component_model::{ComponentModel, Origin, RUNES, store_name};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::Expression;
 use oxc::ast::AstKind;
+use oxc::ast::ast::Expression;
 use oxc::semantic::{AstNode, NodeId};
 use oxc::span::{GetSpan, Span};
 

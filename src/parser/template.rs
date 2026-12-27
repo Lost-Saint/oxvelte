@@ -7140,7 +7140,9 @@ fn html_tag_list(tags: &[&str]) -> String {
 }
 
 fn node_invalid_placement_message(message: String) -> String {
-    format!("{message}. The browser will 'repair' the HTML (by moving, removing, or inserting elements) which breaks Svelte's assumptions about the structure of your components.")
+    format!(
+        "{message}. The browser will 'repair' the HTML (by moving, removing, or inserting elements) which breaks Svelte's assumptions about the structure of your components."
+    )
 }
 
 enum StaticOptionValue {
@@ -7696,9 +7698,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("Expected token {:else} or {:else if}")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("Expected token {:else} or {:else if}")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7712,9 +7716,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("'elseif' should be 'else if'")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("'elseif' should be 'else if'"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7728,9 +7734,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Unexpected block closing tag")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Unexpected block closing tag"))
+        );
         assert_eq!(fragment.nodes.len(), 1);
         match &fragment.nodes[0] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7744,9 +7752,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("attempted to close an element that was not open")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("attempted to close an element that was not open")
+        }));
         assert_eq!(fragment.nodes.len(), 1);
         match &fragment.nodes[0] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7760,9 +7770,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("Void elements cannot have children or closing tags")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("Void elements cannot have children or closing tags")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7826,9 +7838,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Expected token if")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Expected token if"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7853,9 +7867,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Attributes need to be unique")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Attributes need to be unique"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7869,9 +7885,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Attributes need to be unique")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Attributes need to be unique"))
+        );
     }
 
     #[test]
@@ -7889,9 +7907,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("Attribute shorthand cannot be empty")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("Attribute shorthand cannot be empty")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[0] {
             TemplateNode::Element(el) => {
@@ -7915,9 +7935,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("`bind:` name cannot be empty")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("`bind:` name cannot be empty"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7948,12 +7970,16 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("{#if ...} block cannot be in attribute value")));
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("{@html ...} tag cannot be in attribute value")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("{#if ...} block cannot be in attribute value")
+        }));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("{@html ...} tag cannot be in attribute value")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7967,9 +7993,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("Valid `<svelte:...>` tag names are")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("Valid `<svelte:...>` tag names are")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -7983,12 +8011,16 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("A component can only have one `<svelte:head>` element")));
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("`<svelte:head>` tags cannot be inside elements or blocks")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("A component can only have one `<svelte:head>` element")
+        }));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("`<svelte:head>` tags cannot be inside elements or blocks")
+        }));
     }
 
     #[test]
@@ -8054,9 +8086,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("`<svelte:component>` must have a 'this' attribute")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("`<svelte:component>` must have a 'this' attribute")
+        }));
         let invalid_this_errors = errors
             .iter()
             .filter(|error| error.to_string().contains("Invalid component definition"))
@@ -8412,9 +8446,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Expected token {:else}")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Expected token {:else}"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -8459,9 +8495,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("{:then} cannot appear more than once within a block")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("{:then} cannot appear more than once within a block")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -8475,9 +8513,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("Expected token {:then ...} or {:catch ...}")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("Expected token {:then ...} or {:catch ...}")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -8582,9 +8622,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("{@html ...} tag cannot be inside <textarea>")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("{@html ...} tag cannot be inside <textarea>")
+        }));
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),
@@ -8783,8 +8825,7 @@ mod tests {
 
     #[test]
     fn test_snippet_rest_parameter_diagnostics() {
-        let source =
-            "{#snippet a(...args)}{/snippet}{#snippet b(first, ...rest)}{/snippet}{#snippet c({ ...rest })}{/snippet}{#snippet d([first, ...rest])}{/snippet}";
+        let source = "{#snippet a(...args)}{/snippet}{#snippet b(first, ...rest)}{/snippet}{#snippet c({ ...rest })}{/snippet}{#snippet d([first, ...rest])}{/snippet}";
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
@@ -8889,8 +8930,7 @@ mod tests {
 
     #[test]
     fn test_special_tag_expression_diagnostics() {
-        let source =
-            "{@debug foo, bar.baz}{@debug foo, bar}{@render snippet}{@render snippet()}{@render snippet?.()}";
+        let source = "{@debug foo, bar.baz}{@debug foo, bar}{@render snippet}{@render snippet()}{@render snippet?.()}";
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
@@ -8968,8 +9008,7 @@ mod tests {
 
     #[test]
     fn test_const_tag_placement_diagnostics() {
-        let source =
-            "{@const root = 1}<div>{@const nested = 1}</div>{#if ok}<svelte:self>{@const self = 1}</svelte:self>{/if}";
+        let source = "{@const root = 1}<div>{@const nested = 1}</div>{#if ok}<svelte:self>{@const self = 1}</svelte:self>{/if}";
         let alloc = oxc::allocator::Allocator::default();
         let (_fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
@@ -9010,15 +9049,21 @@ mod tests {
             .count();
         assert_eq!(placement_errors, 6, "{errors:?}");
 
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("`<table>` only allows these children")));
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("`<tr>` only allows these children")));
-        assert!(errors.iter().any(|error| error
-            .to_string()
-            .contains("`<tbody>` only allows these children")));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("`<table>` only allows these children")
+        }));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("`<tr>` only allows these children")
+        }));
+        assert!(errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("`<tbody>` only allows these children")
+        }));
     }
 
     #[test]
@@ -9647,9 +9692,11 @@ mod tests {
         let alloc = oxc::allocator::Allocator::default();
         let (fragment, errors) = parse_fragment_with_errors(source, &alloc);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.to_string().contains("Expected attribute value")));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.to_string().contains("Expected attribute value"))
+        );
         assert_eq!(fragment.nodes.len(), 2);
         match &fragment.nodes[1] {
             TemplateNode::Element(el) => assert_eq!(el.name, "p"),

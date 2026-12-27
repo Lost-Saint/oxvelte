@@ -13,8 +13,8 @@
 //! and `ctx.module_semantic`, where the `Program` node IS the script body.
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::VariableDeclarationKind;
 use oxc::ast::AstKind;
+use oxc::ast::ast::VariableDeclarationKind;
 use oxc::semantic::{AstNodes, NodeId};
 use oxc::span::Span;
 

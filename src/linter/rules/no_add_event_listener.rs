@@ -2,8 +2,8 @@
 //! 💡 Has suggestion
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::Expression;
 use oxc::ast::AstKind;
+use oxc::ast::ast::Expression;
 
 pub struct NoAddEventListener;
 

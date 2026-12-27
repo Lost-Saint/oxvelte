@@ -2,8 +2,8 @@
 //! `@eslint-community/eslint-utils`.
 
 use super::declaration_kind;
-use oxc::ast::ast::{BindingPattern, Expression, VariableDeclarationKind};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{BindingPattern, Expression, VariableDeclarationKind};
 use oxc::semantic::Semantic;
 use oxc::syntax::operator::BinaryOperator;
 

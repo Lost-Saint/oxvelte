@@ -3,9 +3,9 @@
 
 use super::block_lang::second_character;
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
-use oxc::ast::ast::Statement;
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::ast::AstKind;
+use oxc::ast::ast::Statement;
 
 pub struct ExperimentalRequireSlotTypes;
 

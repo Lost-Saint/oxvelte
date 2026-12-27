@@ -1,9 +1,9 @@
 //! `svelte/no-object-in-text-mustaches` — disallow objects in text mustache interpolation.
 //! ⭐ Recommended
 
-use super::attribute_parts::{value_parts, ValuePart};
+use super::attribute_parts::{ValuePart, value_parts};
 use crate::ast::{Attribute, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use crate::parser::expression::{parse_template_expression, unwrap_template_expression};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::Expression;

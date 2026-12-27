@@ -12,7 +12,7 @@
 //! the template parser — no byte scanning at rule time.
 
 use crate::ast::{Element, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::span::Span;
 
 fn is_svg_element(name: &str) -> bool {
@@ -254,7 +254,7 @@ fn classify<'o>(
 ) -> (&'o str, &'static str) {
     match el.kind() {
         crate::ast::ElementKind::SvelteSpecial(_) => {
-            return (svelte_opt, "Svelte special elements")
+            return (svelte_opt, "Svelte special elements");
         }
         crate::ast::ElementKind::Component => return (component_opt, "Svelte custom components"),
         crate::ast::ElementKind::Html => {}

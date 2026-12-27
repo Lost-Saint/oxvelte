@@ -1,7 +1,7 @@
 //! `svelte/prefer-attribute-interpolation` — require attribute interpolation instead of template literals.
 
 use crate::ast::{Attribute, AttributeValue, AttributeValuePart, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use crate::parser::expression::parse_template_expression;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{Expression, TemplateLiteral};

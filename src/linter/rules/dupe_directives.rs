@@ -2,7 +2,7 @@
 
 use super::attribute_parts::sole_expression;
 use crate::ast::{Attribute, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext};
+use crate::linter::{LintContext, walk_template_nodes};
 use oxc::ast::ast::Expression;
 use oxc::span::{ContentEq, Span};
 

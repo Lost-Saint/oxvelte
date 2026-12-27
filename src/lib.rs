@@ -179,7 +179,9 @@ mod linter_fixture_tests {
         let files = collect_fixture_files(&invalid_dir);
         for path in files {
             // Only invalid in Svelte 3 and 4. `tests/cli.rs` covers it in such a project.
-            if path.ends_with("require-store-reactive-access/invalid/ts/ts-callable-store02-input.svelte") {
+            if path.ends_with(
+                "require-store-reactive-access/invalid/ts/ts-callable-store02-input.svelte",
+            ) {
                 continue;
             }
             let lint = Linter::all().with_runes(load_runes(&path));

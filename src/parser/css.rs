@@ -12,7 +12,7 @@
 //! `src/parser/selector.rs` remains the semantic selector walker for linter
 //! rules that need typed selector components from the Servo `selectors` crate.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Parse CSS content string into legacy AST children array.
 /// `offset` is the byte position of the CSS content start in the original source.

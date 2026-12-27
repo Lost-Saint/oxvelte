@@ -296,9 +296,15 @@ fn cmd_lint(
         let elapsed = start.elapsed();
         if use_color {
             if error_count > 0 {
-                eprintln!("\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;31m{} error(s)\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.", file_count, elapsed, error_count, warning_count);
+                eprintln!(
+                    "\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;31m{} error(s)\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.",
+                    file_count, elapsed, error_count, warning_count
+                );
             } else {
-                eprintln!("\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;32m0 errors\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.", file_count, elapsed, warning_count);
+                eprintln!(
+                    "\x1b[1m{}\x1b[0m file(s) scanned in \x1b[1m{:.0?}\x1b[0m, \x1b[1;32m0 errors\x1b[0m and \x1b[1m{} warning(s)\x1b[0m found.",
+                    file_count, elapsed, warning_count
+                );
             }
         } else {
             eprintln!(
@@ -526,7 +532,9 @@ fn cmd_convert_config(file: &PathBuf, write: bool) -> ExitCode {
         .extension()
         .is_some_and(|e| e == "mjs" || e == "js" || e == "cjs")
     {
-        eprintln!("Note: JS config files are partially supported. Only inline JSON objects with svelte rules will be extracted.");
+        eprintln!(
+            "Note: JS config files are partially supported. Only inline JSON objects with svelte rules will be extracted."
+        );
         eprintln!("For best results, export your ESLint config as JSON first:");
         eprintln!("  npx eslint --print-config yourfile.svelte > eslint-resolved.json");
         eprintln!("  svelint convert-config eslint-resolved.json");

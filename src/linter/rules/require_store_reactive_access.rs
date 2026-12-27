@@ -1,17 +1,17 @@
 //! `svelte/require-store-reactive-access` — disallow using a store itself as an operand.
 //! ⭐ Recommended 🔧 Fixable
 
-use super::component_model::{store_name, ComponentModel, Origin, Slot};
+use super::component_model::{ComponentModel, Origin, Slot, store_name};
 use super::declaration_kind;
 use super::store_types::{Type, TypeResolver};
 use crate::ast::{Attribute, AttributeValue, DirectiveKind, Element, ElementKind, SvelteSpecial};
 use crate::linter::{Fix, LintContext, Rule};
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement,
     Expression, IdentifierReference, LogicalExpression, PropertyKey, SimpleAssignmentTarget,
     VariableDeclarationKind,
 };
-use oxc::ast::AstKind;
 use oxc::semantic::{NodeId, SymbolId};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::operator::{AssignmentOperator, LogicalOperator, UnaryOperator};

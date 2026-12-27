@@ -230,10 +230,7 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
                 }
             }
             TokenKind::EndTag { name } => {
-                if let Some(idx) = element_stack
-                    .iter()
-                    .rposition(|open| *open == name)
-                {
+                if let Some(idx) = element_stack.iter().rposition(|open| *open == name) {
                     element_stack.truncate(idx);
                 }
             }
@@ -247,9 +244,7 @@ fn extract_regions<'a>(source: &'a str) -> Regions<'a> {
             } => {
                 if block_depth > 0
                     || !element_stack.is_empty()
-                    || element_stack
-                        .iter()
-                        .any(|open| *open == "svelte:head")
+                    || element_stack.iter().any(|open| *open == "svelte:head")
                 {
                     continue;
                 }
@@ -716,9 +711,11 @@ mod tests {
         let source = "<textarea>{#if x}</textarea><script>let ok = true;</script>";
         let r = parse(source, &alloc);
         assert_eq!(r.ast.instance.unwrap().content, "let ok = true;");
-        assert!(r.errors.iter().any(|error| error
-            .to_string()
-            .contains("block cannot be inside <textarea>")));
+        assert!(r.errors.iter().any(|error| {
+            error
+                .to_string()
+                .contains("block cannot be inside <textarea>")
+        }));
     }
 
     #[test]

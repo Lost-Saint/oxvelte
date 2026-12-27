@@ -9,6 +9,7 @@ use super::component_model::{ComponentModel, Slot};
 use super::sveltekit::{ancestors_with, read_json};
 use crate::linter::component_program::ComponentProgram;
 use oxc::allocator::Allocator;
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionExpression, AssignmentTarget, BindingPattern,
     BreakStatement, CallExpression, ChainElement, ChainExpression, Declaration, ExportSpecifier,
@@ -17,7 +18,6 @@ use oxc::ast::ast::{
     TSImportTypeQualifier, TSLiteral, TSMethodSignatureKind, TSSignature, TSType, TSTypeAnnotation,
     TSTypeName, VariableDeclarator,
 };
-use oxc::ast::AstKind;
 use oxc::ast_visit::Visit;
 use oxc::parser::Parser;
 use oxc::semantic::{NodeId, Semantic, SymbolId};
@@ -26,7 +26,7 @@ use oxc::syntax::operator::{BinaryOperator, LogicalOperator};
 use oxc::syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
-use std::mem::{discriminant, Discriminant};
+use std::mem::{Discriminant, discriminant};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

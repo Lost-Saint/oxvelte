@@ -1,10 +1,10 @@
 //! `svelte/no-reactive-reassign` — disallow reassigning reactive values.
 //! ⭐ Recommended
 
-use super::component_model::{member_name, ComponentModel};
+use super::component_model::{ComponentModel, member_name};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{AssignmentExpression, Expression, Statement};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{AssignmentExpression, Expression, Statement};
 use oxc::semantic::{NodeId, SymbolId};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::operator::{AssignmentOperator, UnaryOperator};

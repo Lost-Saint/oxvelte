@@ -3,15 +3,15 @@
 //! Every class, ID and type selector is checked against the preferred styles in
 //! order. A preferred style is suggested when it would select the same elements.
 
-use super::css_selector::{simple_selectors, SelectorKind};
+use super::css_selector::{SelectorKind, simple_selectors};
 use super::postcss::{self, Node, NodeKind, Syntax};
 use super::valid_style_parse::style_syntax;
 use crate::ast::{
     Attribute, AttributeValue, AttributeValuePart, DirectiveKind, Element, Fragment, TemplateNode,
 };
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{BindingPattern, Expression, TemplateLiteral};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{BindingPattern, Expression, TemplateLiteral};
 use oxc::semantic::Semantic;
 use oxc::span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};

@@ -1,12 +1,12 @@
 //! `svelte/no-unused-class-name` — disallow class names in the template that are not
 //! defined in the `<style>` block.
 
-use super::css_selector::{simple_selectors, SelectorKind};
+use super::css_selector::{SelectorKind, simple_selectors};
 use super::name_pattern::name_patterns;
 use super::postcss::{self, Node, NodeKind, Syntax};
 use super::valid_style_parse::style_syntax;
 use crate::ast::{Attribute, AttributeValue, AttributeValuePart, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use std::collections::HashSet;
 pub struct NoUnusedClassName;
 

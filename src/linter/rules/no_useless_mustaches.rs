@@ -2,12 +2,12 @@
 //! ⭐ Recommended, 🔧 Fixable
 
 use super::attribute_parts::{
-    is_shorthand_attribute, merge_edits, value_parts, TemplateExpression, ValuePart,
+    TemplateExpression, ValuePart, is_shorthand_attribute, merge_edits, value_parts,
 };
 use crate::ast::{
     Attribute, AttributeQuote, DirectiveKind, Element, ElementKind, SvelteSpecial, TemplateNode,
 };
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use crate::parser::expression::parse_template_expression;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::Expression;

@@ -1,11 +1,11 @@
 //! `svelte/no-dom-manipulating` — disallow direct DOM manipulation.
 //! ⭐ Recommended
 
-use super::component_model::{member_name, ComponentModel, Slot};
+use super::component_model::{ComponentModel, Slot, member_name};
 use crate::ast::{Attribute, DirectiveKind, ElementKind, SvelteSpecial};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::Expression;
 use oxc::ast::AstKind;
+use oxc::ast::ast::Expression;
 use oxc::semantic::{NodeId, SymbolId};
 use oxc::span::{GetSpan, Span};
 

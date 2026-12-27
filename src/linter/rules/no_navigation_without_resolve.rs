@@ -2,16 +2,16 @@
 //! `goto()`, `pushState()`, `replaceState()`) without a `resolve()`.
 //! ⭐ Recommended
 
-use super::reference_tracker::{property_name, Trace};
-use super::static_value::{static_value, StaticValue};
+use super::reference_tracker::{Trace, property_name};
+use super::static_value::{StaticValue, static_value};
 use super::store_types::{Type, TypeResolver};
 use super::sveltekit::{
     contains_absolute_url, is_absolute_url, is_empty_string, navigation_calls, option_flag,
     path_references, uses_kit,
 };
 use crate::ast::{Attribute, AttributeValue, AttributeValuePart, Element, TemplateNode};
-use crate::linter::component_program::{value_start, ComponentProgram, ValueStart};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::component_program::{ComponentProgram, ValueStart, value_start};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::ast::ast::{
     ArrayExpression, ArrayExpressionElement, BindingPattern, Expression, IdentifierReference,
     ObjectExpression, ObjectPropertyKind,

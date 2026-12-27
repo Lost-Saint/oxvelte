@@ -4,11 +4,16 @@
 //! - `all_rules()` — every implemented rule
 //! - `recommended_rules()` — only rules marked ⭐
 
+mod attribute_parts;
 mod block_lang;
 mod button_has_type;
+pub(super) mod component_model;
+mod css_selector;
+mod dupe_directives;
 mod html_self_closing;
 mod infinite_reactive_loop;
 mod max_lines_per_block;
+mod name_pattern;
 mod no_add_event_listener;
 mod no_at_const_tags;
 mod no_at_debug_tags;
@@ -47,11 +52,13 @@ mod no_unused_props;
 mod no_unused_svelte_ignore;
 mod no_useless_children_snippet;
 mod no_useless_mustaches;
+mod postcss;
 mod prefer_attribute_interpolation;
 mod prefer_class_directive;
 mod prefer_derived_over_derived_by;
 mod prefer_style_directive;
 mod prefer_writable_derived;
+mod reference_tracker;
 mod require_each_key;
 mod require_event_dispatcher_types;
 mod require_optimized_style_attribute;
@@ -59,19 +66,12 @@ mod require_stores_init;
 mod shorthand_attribute;
 mod shorthand_directive;
 mod spaced_html_comment;
-mod attribute_parts;
-pub(super) mod component_model;
-mod css_selector;
-mod dupe_directives;
-mod style_declarations;
-mod sveltekit;
-mod name_pattern;
-mod postcss;
-mod reference_tracker;
 mod static_value;
 mod store_types;
-mod type_resolver;
 mod style_attribute;
+mod style_declarations;
+mod sveltekit;
+mod type_resolver;
 mod valid_each_key;
 
 mod no_dynamic_slot_name;

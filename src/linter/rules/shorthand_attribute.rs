@@ -1,9 +1,9 @@
 //! `svelte/shorthand-attribute` — enforce use of shorthand syntax for attributes.
 //! 🔧 Fixable
 
-use super::attribute_parts::{is_shorthand_attribute, value_parts, ValuePart};
+use super::attribute_parts::{ValuePart, is_shorthand_attribute, value_parts};
 use crate::ast::{Attribute, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::span::Span;
 
 pub struct ShorthandAttribute;
@@ -29,10 +29,12 @@ impl Rule for ShorthandAttribute {
                 let Attribute::NormalAttribute { name, span, .. } = attr else {
                     continue;
                 };
-                let [ValuePart::Mustache {
-                    span: mustache,
-                    expression: Some(expression),
-                }] = value_parts(ctx.source, el, idx)[..]
+                let [
+                    ValuePart::Mustache {
+                        span: mustache,
+                        expression: Some(expression),
+                    },
+                ] = value_parts(ctx.source, el, idx)[..]
                 else {
                     continue;
                 };

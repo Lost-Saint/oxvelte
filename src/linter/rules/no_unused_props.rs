@@ -2,15 +2,15 @@
 //! ⭐ Recommended
 
 use super::component_model::RUNES;
-use super::name_pattern::{name_patterns, NamePattern};
+use super::name_pattern::{NamePattern, name_patterns};
 use super::type_resolver::{Resolved, Shape, TypeResolver};
 use crate::ast::{Attribute, ElementKind, SvelteAst, TemplateNode};
 use crate::linter::component_program::ComponentProgram;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     BindingIdentifier, BindingPattern, Expression, ObjectPattern, PropertyKey, VariableDeclarator,
 };
-use oxc::ast::AstKind;
 use oxc::semantic::NodeId;
 use oxc::span::{GetSpan, Span};
 use rustc_hash::FxHashSet;

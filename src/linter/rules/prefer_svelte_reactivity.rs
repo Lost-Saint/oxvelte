@@ -3,10 +3,10 @@
 //! ⭐ Recommended
 
 use super::component_model::ComponentModel;
-use super::reference_tracker::{track_globals, track_members, Trace};
+use super::reference_tracker::{Trace, track_globals, track_members};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{ExportDefaultDeclarationKind, ModuleExportName};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{ExportDefaultDeclarationKind, ModuleExportName};
 use oxc::semantic::NodeId;
 use oxc::span::{GetSpan, Span};
 

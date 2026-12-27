@@ -1,8 +1,8 @@
 //! `svelte/no-ignored-unsubscribe` — disallow ignoring the return value of `subscribe()`.
 
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::Expression;
 use oxc::ast::AstKind;
+use oxc::ast::ast::Expression;
 use oxc::span::{GetSpan, Span};
 
 pub struct NoIgnoredUnsubscribe;

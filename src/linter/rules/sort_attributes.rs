@@ -3,10 +3,10 @@
 
 use super::name_pattern::NamePattern;
 use crate::ast::{Attribute, DirectiveKind, TemplateNode};
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use crate::parser::template::parse_tag_attributes;
 use oxc::span::Span;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;

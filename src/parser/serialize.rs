@@ -5,7 +5,7 @@
 //! compare against the test fixtures in `fixtures/parser/legacy/`.
 
 use crate::ast::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Convert a byte offset to a UTF-16 code unit offset (JavaScript string position).
 fn byte_to_char_offset(source: &str, byte_offset: usize) -> usize {

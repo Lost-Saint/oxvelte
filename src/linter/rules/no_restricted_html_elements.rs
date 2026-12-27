@@ -1,7 +1,7 @@
 //! `svelte/no-restricted-html-elements` — disallow specific HTML elements.
 
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 use oxc::span::Span;
 
 pub struct NoRestrictedHtmlElements;

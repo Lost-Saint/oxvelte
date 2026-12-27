@@ -2,11 +2,11 @@
 //! don't reference reactive values.
 //! ⭐ Recommended
 
-use super::component_model::{store_name, ComponentModel, Slot};
+use super::component_model::{ComponentModel, Slot, store_name};
 use super::declaration_kind;
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{Expression, Statement, VariableDeclarationKind};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Expression, Statement, VariableDeclarationKind};
 use oxc::semantic::{NodeId, SymbolId};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::operator::{AssignmentOperator, UnaryOperator};

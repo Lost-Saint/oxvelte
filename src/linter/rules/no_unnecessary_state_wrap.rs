@@ -2,10 +2,10 @@
 //! ⭐ Recommended, 💡 Has suggestion
 
 use super::component_model::ComponentModel;
-use super::reference_tracker::{track_imports, Trace};
+use super::reference_tracker::{Trace, track_imports};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{Argument, BindingPattern, Expression};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Argument, BindingPattern, Expression};
 use oxc::semantic::NodeId;
 use oxc::span::{GetSpan, Span};
 

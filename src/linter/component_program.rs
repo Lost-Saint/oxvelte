@@ -11,8 +11,8 @@ use crate::ast::{
     SvelteAst, TemplateNode,
 };
 use oxc::allocator::Allocator;
-use oxc::ast::ast::{Argument, BindingPattern, Expression, VariableDeclarator};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Argument, BindingPattern, Expression, VariableDeclarator};
 use oxc::parser::{ParseOptions, Parser};
 use oxc::semantic::{NodeId, Semantic, SymbolId};
 use oxc::span::{SourceType, Span};

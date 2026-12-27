@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use svelint::linter::{apply_fixes, LintDiagnostic, Linter, RuleConfig};
+use svelint::linter::{LintDiagnostic, Linter, RuleConfig, apply_fixes};
 
 const ROOT: &str = "fixtures/linter";
 const GAPS_FILE: &str = "fixtures/parity-gaps.txt";

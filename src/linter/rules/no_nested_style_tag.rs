@@ -1,7 +1,7 @@
 //! `svelte/no-nested-style-tag` — disallow `<style>` elements nested inside other elements or blocks.
 
 use crate::ast::TemplateNode;
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 
 pub struct NoNestedStyleTag;
 

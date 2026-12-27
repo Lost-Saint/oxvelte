@@ -2,8 +2,8 @@
 
 use super::type_resolver::{Shape, Signature, Ty, TypeResolver};
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{Expression, TSType, TSTypeName};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Expression, TSType, TSTypeName};
 use oxc::span::Span;
 
 /// Return types nested deeper than this count as a value, which also stops cycles.

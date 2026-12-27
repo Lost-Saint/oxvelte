@@ -1,8 +1,8 @@
 //! `svelte/require-optimized-style-attribute` — require style attributes that can be optimized.
 
-use super::style_attribute::{is_shorthand, parse_style_attribute, StyleNode};
+use super::style_attribute::{StyleNode, is_shorthand, parse_style_attribute};
 use crate::ast::{Attribute, AttributeValue, TemplateNode};
-use crate::linter::{walk_template_nodes, LintContext, Rule};
+use crate::linter::{LintContext, Rule, walk_template_nodes};
 
 const SHORTHAND: &str =
     "It cannot be optimized because style attribute is specified using shorthand.";

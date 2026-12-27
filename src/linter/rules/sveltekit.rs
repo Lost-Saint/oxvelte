@@ -1,15 +1,15 @@
 //! SvelteKit facts shared by the routing rules: which Kit version a file belongs
 //! to, whether it is a route component, and calls into `$app/navigation`.
 
-use super::reference_tracker::{track_imports, Trace};
-use crate::linter::component_program::ComponentProgram;
+use super::reference_tracker::{Trace, track_imports};
 use crate::linter::LintContext;
+use crate::linter::component_program::ComponentProgram;
 use oxc::allocator::Allocator;
+use oxc::ast::AstKind;
 use oxc::ast::ast::{
     CallExpression, ExportDefaultDeclarationKind, Expression, ObjectExpression, ObjectPropertyKind,
     Statement,
 };
-use oxc::ast::AstKind;
 use oxc::parser::Parser;
 use oxc::semantic::Semantic;
 use oxc::span::{SourceType, Span};

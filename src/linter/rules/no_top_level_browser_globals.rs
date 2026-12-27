@@ -5,12 +5,12 @@
 //! A use is fine when a guard proves it only runs in the browser, for example
 //! `if (browser)` or `typeof window !== 'undefined' && …`.
 
-use super::reference_tracker::{track_imports, track_members, Trace, Tracked};
-use super::static_value::{static_value, StaticValue};
+use super::reference_tracker::{Trace, Tracked, track_imports, track_members};
+use super::static_value::{StaticValue, static_value};
 use crate::linter::component_program::ComponentProgram;
 use crate::linter::{LintContext, Rule};
-use oxc::ast::ast::{Expression, Statement};
 use oxc::ast::AstKind;
+use oxc::ast::ast::{Expression, Statement};
 use oxc::semantic::{NodeId, ReferenceId, Semantic};
 use oxc::span::{GetSpan, Span};
 use oxc::syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};

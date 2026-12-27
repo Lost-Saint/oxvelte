@@ -4,7 +4,7 @@
 use super::declaration_kind;
 use crate::ast::{Attribute, AttributeValue, TemplateNode};
 use crate::linter::component_program::ComponentProgram;
-use crate::linter::{walk_template_nodes, Fix, LintContext, Rule};
+use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use oxc::ast::ast::Expression;
 use oxc::span::Span;
 use oxc::syntax::operator::BinaryOperator;
