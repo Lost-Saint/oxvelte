@@ -33,10 +33,10 @@ impl Rule for PreferStyleDirective {
                 return;
             }
             for (idx, attr) in el.attributes.iter().enumerate() {
-                if let Attribute::NormalAttribute { name, span, .. } = attr {
-                    if name == "style" {
-                        check_style(ctx, el, *span, &value_parts(ctx.source, el, idx));
-                    }
+                if let Attribute::NormalAttribute { name, span, .. } = attr
+                    && name == "style"
+                {
+                    check_style(ctx, el, *span, &value_parts(ctx.source, el, idx));
                 }
             }
         });

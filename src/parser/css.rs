@@ -1169,10 +1169,10 @@ fn modern_complex_selector_to_legacy(complex: &Value) -> Value {
 
     if let Some(relative_selectors) = complex.get("children").and_then(Value::as_array) {
         for relative in relative_selectors {
-            if let Some(combinator) = relative.get("combinator") {
-                if !combinator.is_null() {
-                    children.push(combinator.clone());
-                }
+            if let Some(combinator) = relative.get("combinator")
+                && !combinator.is_null()
+            {
+                children.push(combinator.clone());
             }
 
             if let Some(selectors) = relative.get("selectors").and_then(Value::as_array) {
@@ -1199,12 +1199,11 @@ fn modern_complex_selector_to_legacy(complex: &Value) -> Value {
 fn simple_selector_to_legacy(selector: &Value) -> Value {
     let mut selector = selector.clone();
 
-    if let Some(obj) = selector.as_object_mut() {
-        if let Some(args) = obj.get_mut("args") {
-            if !args.is_null() {
-                *args = modern_selector_list_to_legacy(args.clone());
-            }
-        }
+    if let Some(obj) = selector.as_object_mut()
+        && let Some(args) = obj.get_mut("args")
+        && !args.is_null()
+    {
+        *args = modern_selector_list_to_legacy(args.clone());
     }
 
     selector

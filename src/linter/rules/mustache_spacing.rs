@@ -143,10 +143,10 @@ fn mustache_spans(meta: &AttributeMeta<'_>) -> Vec<Span> {
         spans.push(span);
     }
     for part in &meta.parts {
-        if let Some(span) = part.mustache_span {
-            if !spans.contains(&span) {
-                spans.push(span);
-            }
+        if let Some(span) = part.mustache_span
+            && !spans.contains(&span)
+        {
+            spans.push(span);
         }
     }
     spans

@@ -14,13 +14,13 @@ impl Rule for NoNestedStyleTag {
         // The parser moves the component's own `<style>` to `ast.css`, so any
         // `<style>` left in the template is nested.
         walk_template_nodes(&ctx.ast.html, &mut |node| {
-            if let TemplateNode::Element(el) = node {
-                if el.name == "style" {
-                    ctx.diagnostic(
+            if let TemplateNode::Element(el) = node
+                && el.name == "style"
+            {
+                ctx.diagnostic(
                         "Nested `<style>` elements are not scoped and may lead to unintended styles being applied.",
                         el.span,
                     );
-                }
             }
         });
     }

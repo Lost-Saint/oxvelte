@@ -83,10 +83,11 @@ fn dom_variables(component: &ComponentModel<'_>) -> Vec<SymbolId> {
         if !is_bind_this || !is_html_element {
             continue;
         }
-        if let Some(symbol) = component.resolve(id) {
-            if component.is_top_level(symbol) && !variables.contains(&symbol) {
-                variables.push(symbol);
-            }
+        if let Some(symbol) = component.resolve(id)
+            && component.is_top_level(symbol)
+            && !variables.contains(&symbol)
+        {
+            variables.push(symbol);
         }
     }
     variables

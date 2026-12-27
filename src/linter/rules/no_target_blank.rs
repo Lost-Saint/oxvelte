@@ -13,9 +13,9 @@ fn is_external_url(s: &str) -> bool {
     if s.starts_with("//") {
         return true;
     }
-    let mut iter = s.chars();
+    let iter = s.chars();
     let mut saw_word = false;
-    while let Some(c) = iter.next() {
+    for c in iter {
         if c == ':' {
             return saw_word;
         }
@@ -135,10 +135,10 @@ impl Rule for NoTargetBlank {
             for attr in &el.attributes {
                 match attr {
                     Attribute::NormalAttribute { name, value, .. } if name == "href" => {
-                        if let Some(text) = first_static_part(value) {
-                            if is_external_url(text) {
-                                has_external = true;
-                            }
+                        if let Some(text) = first_static_part(value)
+                            && is_external_url(text)
+                        {
+                            has_external = true;
                         }
                         let value_is_dynamic = matches!(value, AttributeValue::Expression(_))
                             || matches!(value, AttributeValue::Concat(parts)

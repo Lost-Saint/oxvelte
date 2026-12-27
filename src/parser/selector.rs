@@ -35,7 +35,7 @@ pub struct OxAtom {
 impl OxAtom {
     fn new(s: &str) -> Self {
         use std::hash::{BuildHasher, Hasher};
-        let mut hasher = rustc_hash::FxBuildHasher::default().build_hasher();
+        let mut hasher = rustc_hash::FxBuildHasher.build_hasher();
         hasher.write(s.as_bytes());
         OxAtom {
             value: s.into(),

@@ -78,10 +78,10 @@ fn reactive_variables<'a>(
     let scoping = component.semantic().scoping();
     let mut assignments: Vec<&'a AssignmentExpression<'a>> = Vec::new();
     for labeled in component.reactive_statements() {
-        if let Statement::ExpressionStatement(body) = &labeled.body {
-            if let Expression::AssignmentExpression(assignment) = &body.expression {
-                assignments.push(assignment);
-            }
+        if let Statement::ExpressionStatement(body) = &labeled.body
+            && let Expression::AssignmentExpression(assignment) = &body.expression
+        {
+            assignments.push(assignment);
         }
     }
     scoping

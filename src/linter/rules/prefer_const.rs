@@ -297,16 +297,16 @@ impl Analysis<'_, '_> {
                 if !self.program.is_generated(statement.span.start) => {}
             _ => return false,
         }
-        match ancestors.next() {
+        matches!(
+            ancestors.next(),
             Some(
                 AstKind::FunctionBody(_)
-                | AstKind::Program(_)
-                | AstKind::BlockStatement(_)
-                | AstKind::StaticBlock(_)
-                | AstKind::SwitchCase(_),
-            ) => true,
-            _ => false,
-        }
+                    | AstKind::Program(_)
+                    | AstKind::BlockStatement(_)
+                    | AstKind::StaticBlock(_)
+                    | AstKind::SwitchCase(_),
+            )
+        )
     }
 
     /// Whether a destructuring assignment also writes to a member expression, a

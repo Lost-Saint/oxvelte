@@ -19,10 +19,11 @@ impl Rule for NoUselessChildrenSnippet {
         walk_template_nodes(&ctx.ast.html, &mut |node| {
             if let TemplateNode::Element(el) = node {
                 for child in &el.children {
-                    if let TemplateNode::SnippetBlock(snippet) = child {
-                        if snippet.name == "children" && snippet.params.trim().is_empty() {
-                            ctx.diagnostic("Found an unnecessary children snippet.", snippet.span);
-                        }
+                    if let TemplateNode::SnippetBlock(snippet) = child
+                        && snippet.name == "children"
+                        && snippet.params.trim().is_empty()
+                    {
+                        ctx.diagnostic("Found an unnecessary children snippet.", snippet.span);
                     }
                 }
             }

@@ -118,11 +118,11 @@ impl<'a> Condition<'a> {
     fn equals(self, other: Self) -> bool {
         if let (Some((a, a_left, a_right)), Some((b, b_left, b_right))) =
             (self.logical(), other.logical())
+            && a == b
+            && a != LogicalOperator::Coalesce
         {
-            if a == b && a != LogicalOperator::Coalesce {
-                return (a_left.equals(b_left) && a_right.equals(b_right))
-                    || (a_left.equals(b_right) && a_right.equals(b_left));
-            }
+            return (a_left.equals(b_left) && a_right.equals(b_right))
+                || (a_left.equals(b_right) && a_right.equals(b_left));
         }
         self.test.content_eq(other.test)
     }

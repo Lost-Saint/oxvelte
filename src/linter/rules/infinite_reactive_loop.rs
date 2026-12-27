@@ -9,8 +9,8 @@
 //!
 //! Legacy-only (vendor condition: `{svelteVersions: ['5'], runes: [false, 'undetermined']}`
 //! + `{svelteVersions: ['3/4']}`). When the file is in Svelte 5 runes mode, `$: ...`
-//! semantics change (the statement re-runs based on explicit dependencies, not mutation),
-//! so the microtask-loop heuristic no longer applies. Gated via `ctx.is_runes`.
+//!   semantics change (the statement re-runs based on explicit dependencies, not mutation),
+//!   so the microtask-loop heuristic no longer applies. Gated via `ctx.is_runes`.
 
 use crate::linter::{LintContext, Rule};
 use oxc::ast::AstKind;
@@ -97,22 +97,19 @@ fn collect_task_scheduler_call_spans<'a>(semantic: &'a Semantic<'a>) -> Vec<Span
 
     // 1) Imports of `tick` from `svelte`.
     for stmt in &program.body {
-        if let Statement::ImportDeclaration(imp) = stmt {
-            if imp.source.value == "svelte" {
-                if let Some(specifiers) = &imp.specifiers {
-                    for spec in specifiers {
-                        if let ImportDeclarationSpecifier::ImportSpecifier(s) = spec {
-                            let imported = match &s.imported {
-                                ModuleExportName::IdentifierName(n) => n.name.as_str(),
-                                ModuleExportName::IdentifierReference(n) => n.name.as_str(),
-                                ModuleExportName::StringLiteral(l) => {
-                                    l.value.as_str().unwrap_or_default()
-                                }
-                            };
-                            if imported == "tick" {
-                                names.insert(s.local.name.as_str());
-                            }
-                        }
+        if let Statement::ImportDeclaration(imp) = stmt
+            && imp.source.value == "svelte"
+            && let Some(specifiers) = &imp.specifiers
+        {
+            for spec in specifiers {
+                if let ImportDeclarationSpecifier::ImportSpecifier(s) = spec {
+                    let imported = match &s.imported {
+                        ModuleExportName::IdentifierName(n) => n.name.as_str(),
+                        ModuleExportName::IdentifierReference(n) => n.name.as_str(),
+                        ModuleExportName::StringLiteral(l) => l.value.as_str().unwrap_or_default(),
+                    };
+                    if imported == "tick" {
+                        names.insert(s.local.name.as_str());
                     }
                 }
             }
@@ -132,10 +129,10 @@ fn collect_task_scheduler_call_spans<'a>(semantic: &'a Semantic<'a>) -> Vec<Span
                     continue;
                 };
                 let Some(init) = &d.init else { continue };
-                if let Expression::Identifier(src) = init {
-                    if names.contains(src.name.as_str()) {
-                        names.insert(local.name.as_str());
-                    }
+                if let Expression::Identifier(src) = init
+                    && names.contains(src.name.as_str())
+                {
+                    names.insert(local.name.as_str());
                 }
             }
         }
@@ -150,10 +147,10 @@ fn collect_task_scheduler_call_spans<'a>(semantic: &'a Semantic<'a>) -> Vec<Span
         let AstKind::CallExpression(ce) = node.kind() else {
             continue;
         };
-        if let Expression::Identifier(callee) = &ce.callee {
-            if names.contains(callee.name.as_str()) {
-                spans.push(ce.span);
-            }
+        if let Expression::Identifier(callee) = &ce.callee
+            && names.contains(callee.name.as_str())
+        {
+            spans.push(ce.span);
         }
     }
     spans
@@ -189,12 +186,11 @@ fn collect_reactive_declared_names<'a>(semantic: &'a Semantic<'a>) -> FxHashSet<
             continue;
         }
         // Direct form: `$: foo = expr` → body is ExpressionStatement(AssignmentExpression)
-        if let Statement::ExpressionStatement(es) = &ls.body {
-            if let Expression::AssignmentExpression(ae) = &es.expression {
-                if let AssignmentTarget::AssignmentTargetIdentifier(id) = &ae.left {
-                    names.insert(id.name.to_string());
-                }
-            }
+        if let Statement::ExpressionStatement(es) = &ls.body
+            && let Expression::AssignmentExpression(ae) = &es.expression
+            && let AssignmentTarget::AssignmentTargetIdentifier(id) = &ae.left
+        {
+            names.insert(id.name.to_string());
         }
     }
     names
@@ -456,7 +452,7 @@ impl<'a, 'ctx> MicrotaskVisitor<'a, 'ctx> {
     /// Is the current node positioned such that execution reaches it only after
     /// a microtask boundary relative to the reactive-statement start?
     fn is_microtask_different(&self, _span: Span) -> bool {
-        !self.is_same_microtask || self.frames.last().map_or(false, |f| f.await_seen)
+        !self.is_same_microtask || self.frames.last().is_some_and(|f| f.await_seen)
     }
 
     /// Does `kind` qualify as a "different-microtask boundary marker"? Matches
@@ -466,7 +462,7 @@ impl<'a, 'ctx> MicrotaskVisitor<'a, 'ctx> {
     ///   3. The node's span equals a LHS of `x = await y`.
     fn is_marker_node(&self, kind: AstKind<'a>) -> bool {
         let span = kind.span();
-        if self.promise_cb_spans.iter().any(|s| *s == span) {
+        if self.promise_cb_spans.contains(&span) {
             return true;
         }
         if self
@@ -476,7 +472,7 @@ impl<'a, 'ctx> MicrotaskVisitor<'a, 'ctx> {
         {
             return true;
         }
-        if self.await_lhs_spans.iter().any(|s| *s == span) {
+        if self.await_lhs_spans.contains(&span) {
             return true;
         }
         false
@@ -713,10 +709,8 @@ impl<'a, 'ctx> Visit<'a> for MicrotaskVisitor<'a, 'ctx> {
             let parent = self.parent();
             let is_call_callee = matches!(parent,
                 Some(AstKind::CallExpression(ce)) if ce.callee.span() == id_span);
-            if is_call_callee {
-                if let Some(body) = self.resolve_call_body(id) {
-                    self.recurse_into_function(id, body);
-                }
+            if is_call_callee && let Some(body) = self.resolve_call_body(id) {
+                self.recurse_into_function(id, body);
             }
         }
     }
@@ -727,10 +721,11 @@ impl<'a, 'ctx> Visit<'a> for MicrotaskVisitor<'a, 'ctx> {
         // FunctionDeclaration). Awaits in those don't leak out because the
         // function may never actually be called; matches vendor's
         // `isInsideOfFunction` check.
-        if matches!(kind, AstKind::AwaitExpression(_)) && !self.is_inside_named_async_function() {
-            if let Some(top) = self.frames.last_mut() {
-                top.await_seen = true;
-            }
+        if matches!(kind, AstKind::AwaitExpression(_))
+            && !self.is_inside_named_async_function()
+            && let Some(top) = self.frames.last_mut()
+        {
+            top.await_seen = true;
         }
         // Leaving a marker node restores microtask state — matches vendor's
         // buggy restore: `isSameMicroTask = true` even if still inside an

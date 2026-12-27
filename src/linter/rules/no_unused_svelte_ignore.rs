@@ -19,12 +19,11 @@ impl Rule for NoUnusedSvelteIgnore {
     fn run<'a>(&self, ctx: &mut LintContext<'a>) {
         // Template HTML comments: `<!-- svelte-ignore ... -->`
         walk_template_nodes(&ctx.ast.html, &mut |node| {
-            if let TemplateNode::Comment(c) = node {
-                if let Some(after) = c.data.trim_start().strip_prefix("svelte-ignore") {
-                    if after.trim().is_empty() {
-                        ctx.diagnostic("svelte-ignore comment must include the code", c.span);
-                    }
-                }
+            if let TemplateNode::Comment(c) = node
+                && let Some(after) = c.data.trim_start().strip_prefix("svelte-ignore")
+                && after.trim().is_empty()
+            {
+                ctx.diagnostic("svelte-ignore comment must include the code", c.span);
             }
         });
 
@@ -46,15 +45,15 @@ impl Rule for NoUnusedSvelteIgnore {
                         .unwrap_or(text)
                 };
                 let trimmed = body.trim_start();
-                if let Some(rest) = trimmed.strip_prefix("svelte-ignore") {
-                    if rest.trim().is_empty() {
-                        let s = offset + c.span.start;
-                        let e = offset + c.span.end;
-                        ctx.diagnostic(
-                            "svelte-ignore comment must include the code",
-                            Span::new(s, e),
-                        );
-                    }
+                if let Some(rest) = trimmed.strip_prefix("svelte-ignore")
+                    && rest.trim().is_empty()
+                {
+                    let s = offset + c.span.start;
+                    let e = offset + c.span.end;
+                    ctx.diagnostic(
+                        "svelte-ignore comment must include the code",
+                        Span::new(s, e),
+                    );
                 }
             }
         }

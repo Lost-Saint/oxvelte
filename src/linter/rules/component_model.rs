@@ -792,10 +792,10 @@ impl<'a> Builder<'a> {
                     }
                     _ => None,
                 };
-                if let (Some(slot), Some(name)) = (names_variable, meta.directive_subject_span) {
-                    if self.is_variable(name) {
-                        self.expression(name, slot);
-                    }
+                if let (Some(slot), Some(name)) = (names_variable, meta.directive_subject_span)
+                    && self.is_variable(name)
+                {
+                    self.expression(name, slot);
                 }
             }
             for span in meta
