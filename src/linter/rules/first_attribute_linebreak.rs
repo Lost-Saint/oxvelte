@@ -2,6 +2,7 @@
 //! 🔧 Fixable
 
 use crate::ast::{Attribute, TemplateNode};
+use crate::line_index::LineIndex;
 use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use crate::parser::template::parse_tag_attributes;
 use oxc::span::Span;
@@ -41,21 +42,21 @@ impl Rule for FirstAttributeLinebreak {
         let singleline_mode = get_mode("singleline", "beside");
         let src = ctx.source;
         let ast = ctx.ast;
-        let line_starts = build_line_starts(src);
+        let lines = LineIndex::new(src);
 
         let mut check_tag = |attributes: &[Attribute], name_end: u32| {
             let (Some(first), Some(last)) = (attributes.first(), attributes.last()) else {
                 return;
             };
             let first_span = attr_span(first);
-            let first_line = line_number_at(&line_starts, first_span.start as usize);
-            let last_line = line_number_at(&line_starts, attr_span(last).end as usize);
+            let first_line = lines.line(first_span.start as usize);
+            let last_line = lines.line(attr_span(last).end as usize);
             let mode = if first_line == last_line {
                 &singleline_mode
             } else {
                 &multiline_mode
             };
-            let on_new_line = line_number_at(&line_starts, name_end as usize) != first_line;
+            let on_new_line = lines.line(name_end as usize) != first_line;
             let (message, replacement) = match mode.as_str() {
                 "below" if !on_new_line => ("Expected a linebreak before this attribute.", "\n"),
                 "beside" if on_new_line => ("Expected no linebreak before this attribute.", " "),
@@ -84,22 +85,4 @@ impl Rule for FirstAttributeLinebreak {
             }
         });
     }
-}
-
-fn build_line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(
-            source
-                .bytes()
-                .enumerate()
-                .filter(|(_, byte)| *byte == b'\n')
-                .map(|(idx, _)| idx + 1),
-        )
-        .collect()
-}
-
-fn line_number_at(line_starts: &[usize], offset: usize) -> usize {
-    line_starts
-        .partition_point(|&start| start <= offset)
-        .saturating_sub(1)
 }

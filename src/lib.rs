@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod config;
+pub mod line_index;
 pub mod linter;
 pub mod parser;
 

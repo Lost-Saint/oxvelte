@@ -5,27 +5,37 @@
 //! compare against the test fixtures in `fixtures/parser/legacy/`.
 
 use crate::ast::*;
+use crate::line_index::LineIndex;
 use serde_json::{Value, json};
 
-/// Convert a byte offset to a UTF-16 code unit offset (JavaScript string position).
-fn byte_to_char_offset(source: &str, byte_offset: usize) -> usize {
-    let mut utf16_offset = 0;
-    for ch in source[..byte_offset.min(source.len())].chars() {
-        utf16_offset += ch.len_utf16();
-    }
-    utf16_offset
+/// The text being serialized, with its line starts for `loc` objects.
+struct Source<'a> {
+    text: &'a str,
+    lines: LineIndex<'a>,
 }
 
-/// Check if source contains multi-byte characters.
-fn has_multibyte(source: &str) -> bool {
-    source.len() != source.chars().count()
+impl<'a> Source<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            lines: LineIndex::new(text),
+        }
+    }
+}
+
+impl std::ops::Deref for Source<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text
+    }
 }
 
 fn trimmed_span_start(span: oxc::span::Span, raw: &str) -> u32 {
     span.start + (raw.len() - raw.trim_start().len()) as u32
 }
 
-fn index_after_next_closing_brace(source: &str, offset: u32) -> u32 {
+fn index_after_next_closing_brace(source: &Source<'_>, offset: u32) -> u32 {
     let start = (offset as usize).min(source.len());
     source[start..]
         .find('}')
@@ -33,7 +43,7 @@ fn index_after_next_closing_brace(source: &str, offset: u32) -> u32 {
         .unwrap_or(offset)
 }
 
-fn index_after_last_closing_brace_at_or_before(source: &str, offset: u32) -> u32 {
+fn index_after_last_closing_brace_at_or_before(source: &Source<'_>, offset: u32) -> u32 {
     if source.is_empty() {
         return 0;
     }
@@ -45,261 +55,19 @@ fn index_after_last_closing_brace_at_or_before(source: &str, offset: u32) -> u32
         .unwrap_or(0)
 }
 
-fn source_for_span<'a>(source: &'a str, span: oxc::span::Span) -> &'a str {
+fn source_for_span(source: &str, span: oxc::span::Span) -> &str {
     source
         .get(span.start as usize..span.end as usize)
         .unwrap_or("")
 }
 
-/// Compute line/column location info from a byte offset in source text.
-/// Line numbers are 1-based, columns are 0-based.
-fn offset_to_loc(source: &str, offset: usize) -> (usize, usize) {
-    let mut line = 1;
-    let mut col_utf16: usize = 0;
-    let mut line_start_byte: usize = 0;
-    for (i, ch) in source.char_indices() {
-        if i >= offset {
-            break;
-        }
-        if ch == '\n' {
-            line += 1;
-            line_start_byte = i + 1;
-            col_utf16 = 0;
-        } else {
-            col_utf16 += ch.len_utf16();
-        }
-    }
-    // If source has multi-byte chars, use UTF-16 column; otherwise use byte column
-    if has_multibyte(source) {
-        (line, col_utf16)
-    } else {
-        let col = offset.saturating_sub(line_start_byte);
-        (line, col)
-    }
+/// The 1-based line and 0-based column of a byte offset, as Svelte reports them.
+fn offset_to_loc(source: &Source<'_>, offset: usize) -> (usize, usize) {
+    let (line, column) = source.lines.line_column(offset);
+    (line + 1, column)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn serializes_typescript_expressions() {
-        let source = "<script lang=\"ts\">let a;</script>{a!.b}{a as string}{/* note */ a!}";
-        let alloc = oxc::allocator::Allocator::default();
-        let parsed = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&parsed.ast, source);
-        let nodes = &actual["fragment"]["nodes"];
-        assert_eq!(nodes[0]["expression"]["type"], "MemberExpression");
-        assert_eq!(
-            nodes[0]["expression"]["object"]["type"],
-            "TSNonNullExpression"
-        );
-        assert_eq!(nodes[1]["expression"]["type"], "TSAsExpression");
-        assert_eq!(
-            nodes[1]["expression"]["typeAnnotation"]["type"],
-            "TSStringKeyword"
-        );
-        assert_eq!(nodes[2]["expression"]["type"], "TSNonNullExpression");
-    }
-
-    #[test]
-    fn top_level_script_braced_attribute_value_stays_static_text() {
-        let source = "<script lang={ts}>\n</script>";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-
-        let value = &actual["instance"]["attributes"][0]["value"][0];
-        assert_eq!(value["type"], "Text");
-        assert_eq!(value["raw"], "{ts}");
-        assert_eq!(value["data"], "{ts}");
-    }
-
-    #[test]
-    fn each_context_and_key_offsets_come_from_header_spans() {
-        let source = r#"{#each labels.includes(" as ") as label (label.id)}{/each}"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-        let each = &actual["fragment"]["nodes"][0];
-
-        let context_start = source.rfind("as label").unwrap() + "as ".len();
-        let key_start = source.rfind("(label.id)").unwrap() + 1;
-        assert_eq!(each["context"]["start"], context_start as u32);
-        assert_eq!(each["key"]["start"], key_start as u32);
-    }
-
-    #[test]
-    fn modern_each_block_serializes_fallback_fragment() {
-        let source = "{#each items as item}<p>{item}</p>{:else}<p>empty</p>{/each}";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-        let fallback = &actual["fragment"]["nodes"][0]["fallback"];
-
-        assert_eq!(fallback["type"], "Fragment");
-        assert_eq!(fallback["nodes"][0]["type"], "RegularElement");
-        assert_eq!(fallback["nodes"][0]["start"], 41);
-    }
-
-    #[test]
-    fn head_title_uses_dedicated_modern_and_legacy_types() {
-        let source = "<svelte:head>{#if show}<title>Hello</title>{/if}</svelte:head>";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-
-        let modern = to_modern_json(&result.ast, source);
-        let modern_title =
-            &modern["fragment"]["nodes"][0]["fragment"]["nodes"][0]["consequent"]["nodes"][0];
-        assert_eq!(modern_title["type"], "TitleElement");
-
-        let legacy = to_legacy_json(&result.ast, source);
-        let legacy_title = &legacy["html"]["children"][0]["children"][0]["children"][0];
-        assert_eq!(legacy_title["type"], "Title");
-    }
-
-    #[test]
-    fn await_shorthand_binding_offset_ignores_keyword_inside_expression() {
-        let source = r#"{#await message.includes(" then ") then message}{/await}"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-        let await_block = &actual["fragment"]["nodes"][0];
-
-        let binding_start = source.rfind("then message").unwrap() + "then ".len();
-        assert_eq!(await_block["value"]["start"], binding_start as u32);
-    }
-
-    #[test]
-    fn legacy_await_catch_before_then_spans_follow_svelte_adapter() {
-        let source = "{#await p}<p>pending</p>{:catch e}<p>err</p>{:then v}<p>ok</p>{/await}";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_legacy_json(&result.ast, source);
-        let await_block = &actual["html"]["children"][0];
-
-        assert_eq!(await_block["then"]["start"], 24);
-        assert_eq!(await_block["then"]["end"], 62);
-        assert_eq!(await_block["catch"]["start"], 62);
-        assert_eq!(await_block["catch"]["end"], 44);
-    }
-
-    #[test]
-    fn legacy_await_empty_then_before_catch_uses_previous_clause_end() {
-        let source = "{#await p}<p>pending</p>{:then v}{:catch e}<p>err</p>{/await}";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_legacy_json(&result.ast, source);
-        let await_block = &actual["html"]["children"][0];
-
-        assert_eq!(await_block["then"]["start"], 24);
-        assert_eq!(await_block["then"]["end"], 10);
-        assert_eq!(await_block["catch"]["start"], 10);
-    }
-
-    #[test]
-    fn concat_attribute_value_offsets_skip_spaces_after_equal() {
-        let source = r#"<div class = "x{foo}y"></div>"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-        let value = &actual["fragment"]["nodes"][0]["attributes"][0]["value"];
-
-        assert_eq!(value[0]["start"], 14);
-        assert_eq!(value[1]["type"], "ExpressionTag");
-        assert_eq!(value[1]["start"], 15);
-        assert_eq!(value[1]["expression"]["start"], 16);
-        assert_eq!(value[2]["start"], 20);
-    }
-
-    #[test]
-    fn html_comment_markers_inside_earlier_script_are_not_script_leading_comments() {
-        let source = r#"<script module>
-const marker = "<!--not html-->";
-</script>
-<script>
-let value;
-</script>"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-
-        assert!(actual["instance"]["content"]["leadingComments"].is_null());
-    }
-
-    #[test]
-    fn script_leading_html_comment_does_not_cross_prior_script() {
-        let source = r#"<!--module only-->
-<script module>
-export const value = 1;
-</script>
-<script>
-let value = 2;
-</script>"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-
-        assert_eq!(
-            actual["module"]["content"]["leadingComments"][0]["value"],
-            "module only"
-        );
-        assert!(actual["instance"]["content"]["leadingComments"].is_null());
-    }
-
-    #[test]
-    fn nested_html_comment_before_script_is_not_script_leading_comment() {
-        let source = r#"<div><!--nested--></div>
-<script>
-let value;
-</script>"#;
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-
-        assert!(actual["instance"]["content"]["leadingComments"].is_null());
-    }
-
-    #[test]
-    fn debug_tag_serializes_identifier_locations() {
-        let source = "{@debug value, other}";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let actual = to_modern_json(&result.ast, source);
-        let identifiers = &actual["fragment"]["nodes"][0]["identifiers"];
-
-        assert_eq!(identifiers[0]["name"], "value");
-        assert_eq!(identifiers[0]["start"], 8);
-        assert_eq!(identifiers[0]["end"], 13);
-        assert_eq!(identifiers[1]["name"], "other");
-        assert_eq!(identifiers[1]["start"], 15);
-        assert_eq!(identifiers[1]["end"], 20);
-    }
-
-    #[test]
-    fn const_tag_serializes_estree_declaration() {
-        let source = "{@const foo = bar}";
-        let alloc = oxc::allocator::Allocator::default();
-        let result = crate::parser::parse(source, &alloc);
-        let modern = to_modern_json(&result.ast, source);
-        let legacy = to_legacy_json(&result.ast, source);
-
-        assert_eq!(
-            modern["fragment"]["nodes"][0]["declaration"]["type"],
-            "VariableDeclaration"
-        );
-        assert_eq!(
-            modern["fragment"]["nodes"][0]["declaration"]["declarations"][0]["id"]["start"],
-            8
-        );
-        assert_eq!(
-            legacy["html"]["children"][0]["expression"]["type"],
-            "AssignmentExpression"
-        );
-    }
-}
-
-fn loc_json(source: &str, start: u32, end: u32) -> Value {
+fn loc_json(source: &Source<'_>, start: u32, end: u32) -> Value {
     let (sl, sc) = offset_to_loc(source, start as usize);
     let (el, ec) = offset_to_loc(source, end as usize);
     json!({
@@ -308,7 +76,7 @@ fn loc_json(source: &str, start: u32, end: u32) -> Value {
     })
 }
 
-fn loc_json_with_char(source: &str, start: u32, end: u32) -> Value {
+fn loc_json_with_char(source: &Source<'_>, start: u32, end: u32) -> Value {
     let (sl, sc) = offset_to_loc(source, start as usize);
     let (el, ec) = offset_to_loc(source, end as usize);
     json!({
@@ -319,7 +87,7 @@ fn loc_json_with_char(source: &str, start: u32, end: u32) -> Value {
 
 /// Parse a JS expression string with oxc and serialize to estree JSON.
 /// Also handles comment attachment within the expression.
-fn expression_to_estree(source: &str, expr_str: &str, expr_start: u32) -> Value {
+fn expression_to_estree(source: &Source<'_>, expr_str: &str, expr_start: u32) -> Value {
     use oxc::allocator::Allocator;
     use oxc::parser::Parser;
     use oxc::span::SourceType;
@@ -336,35 +104,31 @@ fn expression_to_estree(source: &str, expr_str: &str, expr_start: u32) -> Value 
             parse_result = Parser::new(&alloc, &wrapper, SourceType::ts()).parse();
         }
 
-        if !parse_result.program.body.is_empty() && !parse_result.diagnostics.has_errors() {
-            if let Some(oxc::ast::ast::Statement::ExpressionStatement(es)) =
+        if !parse_result.program.body.is_empty()
+            && !parse_result.diagnostics.has_errors()
+            && let Some(oxc::ast::ast::Statement::ExpressionStatement(es)) =
                 parse_result.program.body.first()
-            {
-                if let oxc::ast::ast::Expression::UnaryExpression(unary) = &es.expression {
-                    if let oxc::ast::ast::Expression::ParenthesizedExpression(paren) =
-                        &unary.argument
-                    {
-                        let inner_expr = &paren.expression;
-                        let wrapper_prefix_len = 7u32; // "void (\n"
-                        let offset = expr_start - wrapper_prefix_len;
-                        let mut result = estree_expr(inner_expr, source, offset);
+            && let oxc::ast::ast::Expression::UnaryExpression(unary) = &es.expression
+            && let oxc::ast::ast::Expression::ParenthesizedExpression(paren) = &unary.argument
+        {
+            let inner_expr = &paren.expression;
+            let wrapper_prefix_len = 7u32; // "void (\n"
+            let offset = expr_start - wrapper_prefix_len;
+            let mut result = estree_expr(inner_expr, source, offset);
 
-                        let comments = &parse_result.program.comments;
-                        if !comments.is_empty() {
-                            attach_expression_comments(
-                                &mut result,
-                                comments,
-                                expr_str,
-                                expr_start,
-                                wrapper_prefix_len,
-                                source,
-                            );
-                        }
-
-                        return result;
-                    }
-                }
+            let comments = &parse_result.program.comments;
+            if !comments.is_empty() {
+                attach_expression_comments(
+                    &mut result,
+                    comments,
+                    expr_str,
+                    expr_start,
+                    wrapper_prefix_len,
+                    source,
+                );
             }
+
+            return result;
         }
     }
 
@@ -372,14 +136,14 @@ fn expression_to_estree(source: &str, expr_str: &str, expr_start: u32) -> Value 
     let alloc = Allocator::default();
     let js_result = Parser::new(&alloc, expr_str, SourceType::mjs()).parse_expression();
 
-    if let Ok(expr) = &js_result {
-        if !expr_str.ends_with('.') {
-            let mut result = estree_expr(expr, source, expr_start);
-            if has_comments {
-                add_leading_comment_from_text(&mut result, expr_str, expr_start);
-            }
-            return result;
+    if let Ok(expr) = &js_result
+        && !expr_str.ends_with('.')
+    {
+        let mut result = estree_expr(expr, source, expr_start);
+        if has_comments {
+            add_leading_comment_from_text(&mut result, expr_str, expr_start);
         }
+        return result;
     }
 
     // Try TypeScript
@@ -424,23 +188,23 @@ fn add_leading_comment_from_text(result: &mut Value, expr_str: &str, expr_start:
                 );
             }
         }
-    } else if trimmed.starts_with("//") {
-        if let Some(nl_pos) = trimmed.find('\n') {
-            let comment_text = &trimmed[2..nl_pos];
-            let ws_offset = (expr_str.len() - trimmed.len()) as u32;
-            let comment_start = expr_start + ws_offset;
-            let comment_end = comment_start + nl_pos as u32;
-            if let Some(obj) = result.as_object_mut() {
-                obj.insert(
-                    "leadingComments".to_string(),
-                    json!([{
-                        "type": "Line",
-                        "value": comment_text,
-                        "start": comment_start,
-                        "end": comment_end
-                    }]),
-                );
-            }
+    } else if trimmed.starts_with("//")
+        && let Some(nl_pos) = trimmed.find('\n')
+    {
+        let comment_text = &trimmed[2..nl_pos];
+        let ws_offset = (expr_str.len() - trimmed.len()) as u32;
+        let comment_start = expr_start + ws_offset;
+        let comment_end = comment_start + nl_pos as u32;
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert(
+                "leadingComments".to_string(),
+                json!([{
+                    "type": "Line",
+                    "value": comment_text,
+                    "start": comment_start,
+                    "end": comment_end
+                }]),
+            );
         }
     }
 }
@@ -452,7 +216,7 @@ fn attach_expression_comments(
     expr_str: &str,
     expr_start: u32,
     wrapper_prefix_len: u32,
-    source: &str,
+    source: &Source<'_>,
 ) {
     for c in comments.iter() {
         // Adjust comment positions from wrapper coords to source coords
@@ -492,12 +256,12 @@ fn attach_expression_comments(
         if !attach_comment_recursive(result, &comment_json, attached_abs, c_start, source) {
             // Fallback: if the comment is after the expression (trailing), attach to the root
             let root_end = result.get("end").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-            if c_start >= root_end {
-                if let Some(obj) = result.as_object_mut() {
-                    let arr = obj.entry("trailingComments").or_insert(json!([]));
-                    if let Some(a) = arr.as_array_mut() {
-                        a.push(comment_json);
-                    }
+            if c_start >= root_end
+                && let Some(obj) = result.as_object_mut()
+            {
+                let arr = obj.entry("trailingComments").or_insert(json!([]));
+                if let Some(a) = arr.as_array_mut() {
+                    a.push(comment_json);
                 }
             }
         }
@@ -505,7 +269,7 @@ fn attach_expression_comments(
 }
 
 /// Convert an oxc Expression AST node to estree JSON.
-fn estree_expr(expr: &oxc::ast::ast::Expression<'_>, source: &str, offset: u32) -> Value {
+fn estree_expr(expr: &oxc::ast::ast::Expression<'_>, source: &Source<'_>, offset: u32) -> Value {
     use oxc::ast::ast::Expression;
     match expr {
         Expression::Identifier(ident) => {
@@ -1072,7 +836,7 @@ fn estree_ts_wrapper(
     span: oxc::span::Span,
     expression: &oxc::ast::ast::Expression<'_>,
     type_annotation: Option<&oxc::ast::ast::TSType<'_>>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     let start = offset + span.start;
@@ -1093,7 +857,7 @@ fn estree_ts_wrapper(
 fn serialize_named_export(
     span: oxc::span::Span,
     declaration: Value,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     let start = offset + span.start;
@@ -1110,7 +874,7 @@ fn serialize_named_export(
     })
 }
 
-fn estree_function(func: &oxc::ast::ast::Function<'_>, source: &str, offset: u32) -> Value {
+fn estree_function(func: &oxc::ast::ast::Function<'_>, source: &Source<'_>, offset: u32) -> Value {
     let start = offset + func.span.start;
     let end = offset + func.span.end;
     let params: Vec<Value> = func
@@ -1148,13 +912,17 @@ fn estree_function(func: &oxc::ast::ast::Function<'_>, source: &str, offset: u32
 
 fn estree_expr_from_callee(
     callee: &oxc::ast::ast::Expression<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     estree_expr(callee, source, offset)
 }
 
-fn estree_property_key(key: &oxc::ast::ast::PropertyKey<'_>, source: &str, offset: u32) -> Value {
+fn estree_property_key(
+    key: &oxc::ast::ast::PropertyKey<'_>,
+    source: &Source<'_>,
+    offset: u32,
+) -> Value {
     match key {
         oxc::ast::ast::PropertyKey::StaticIdentifier(ident) => {
             let start = offset + ident.span.start;
@@ -1199,26 +967,25 @@ fn estree_property_key(key: &oxc::ast::ast::PropertyKey<'_>, source: &str, offse
 
 fn estree_binding_pattern(
     pattern: &oxc::ast::ast::FormalParameter<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     let mut result = estree_binding_pat(&pattern.pattern, source, offset);
     // If the FormalParameter has a type annotation, use the FormalParameter's span
     // and add typeAnnotation field
     if let Some(type_ann) = &pattern.type_annotation {
-        let _param_start = offset + pattern.span.start;
         let param_end = offset + pattern.span.end;
         // Update the end to include the type annotation
         if let Some(obj) = result.as_object_mut() {
             obj.insert("end".to_string(), json!(param_end));
-            if let Some(loc) = obj.get_mut("loc") {
-                if let Some(loc_obj) = loc.as_object_mut() {
-                    let (end_line, end_col) = offset_to_loc(source, param_end as usize);
-                    loc_obj.insert(
-                        "end".to_string(),
-                        json!({"line": end_line, "column": end_col}),
-                    );
-                }
+            if let Some(loc) = obj.get_mut("loc")
+                && let Some(loc_obj) = loc.as_object_mut()
+            {
+                let (end_line, end_col) = offset_to_loc(source, param_end as usize);
+                loc_obj.insert(
+                    "end".to_string(),
+                    json!({"line": end_line, "column": end_col}),
+                );
             }
             // Add typeAnnotation with nested type
             let ann_start = offset + type_ann.span.start;
@@ -1246,7 +1013,7 @@ fn attach_comment_recursive(
     comment: &Value,
     attached_to: u32,
     comment_start: u32,
-    source: &str,
+    source: &Source<'_>,
 ) -> bool {
     if let Some(obj) = node.as_object_mut() {
         let node_start = obj
@@ -1331,14 +1098,15 @@ fn attach_comment_recursive(
                             let s = item.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                             s > comment_start
                         });
-                        if no_other_after && item_end <= comment_start {
-                            if let Some(item_obj) = arr[idx].as_object_mut() {
-                                let entry = item_obj.entry("trailingComments").or_insert(json!([]));
-                                if let Some(a) = entry.as_array_mut() {
-                                    a.push(comment.clone());
-                                }
-                                return true;
+                        if no_other_after
+                            && item_end <= comment_start
+                            && let Some(item_obj) = arr[idx].as_object_mut()
+                        {
+                            let entry = item_obj.entry("trailingComments").or_insert(json!([]));
+                            if let Some(a) = entry.as_array_mut() {
+                                a.push(comment.clone());
                             }
+                            return true;
                         }
                     }
                 }
@@ -1349,7 +1117,7 @@ fn attach_comment_recursive(
 }
 
 /// Strip internal fields (starting with _) from JSON values recursively.
-fn strip_internal_fields(values: &mut Vec<Value>) {
+fn strip_internal_fields(values: &mut [Value]) {
     for v in values.iter_mut() {
         strip_internal_fields_value(v);
     }
@@ -1374,33 +1142,82 @@ fn strip_internal_fields_value(value: &mut Value) {
 
 /// Adjust all column values +1 in loc objects for multi-line destructured patterns.
 /// The Svelte compiler uses acorn which has a different column convention for patterns.
-fn adjust_binding_columns(value: &mut Value, source: &str) {
+fn adjust_binding_columns(value: &mut Value) {
     match value {
         Value::Object(map) => {
             // Check if this is a loc-like object with line/column
-            if map.contains_key("line") && map.contains_key("column") {
-                if let Some(line) = map.get("line").and_then(|v| v.as_u64()) {
-                    if line > 1 {
-                        if let Some(col) = map.get("column").and_then(|v| v.as_u64()) {
-                            map.insert("column".to_string(), json!(col + 1));
-                        }
-                    }
-                }
+            if map.contains_key("line")
+                && map.contains_key("column")
+                && let Some(line) = map.get("line").and_then(|v| v.as_u64())
+                && line > 1
+                && let Some(col) = map.get("column").and_then(|v| v.as_u64())
+            {
+                map.insert("column".to_string(), json!(col + 1));
             }
             for (_, v) in map.iter_mut() {
-                adjust_binding_columns(v, source);
+                adjust_binding_columns(v);
             }
         }
         Value::Array(arr) => {
             for v in arr.iter_mut() {
-                adjust_binding_columns(v, source);
+                adjust_binding_columns(v);
             }
         }
         _ => {}
     }
 }
 
-fn estree_binding_pat(pat: &oxc::ast::ast::BindingPattern<'_>, source: &str, offset: u32) -> Value {
+/// The `{ a, b }` or `[a, b]` of an `{#each items as { a, b }}`, if it parses.
+fn destructured_context(context: &str, source: &Source<'_>, start: u32) -> Option<Value> {
+    use oxc::ast::ast::Statement;
+
+    const PREFIX: &str = "var ";
+    let wrapper = format!("{PREFIX}{context} = x");
+    let allocator = oxc::allocator::Allocator::default();
+    let result =
+        oxc::parser::Parser::new(&allocator, &wrapper, oxc::span::SourceType::mjs()).parse();
+    let Statement::VariableDeclaration(declaration) = result.program.body.first()? else {
+        return None;
+    };
+    let pattern = &declaration.declarations.first()?.id;
+    Some(estree_binding_pat(
+        pattern,
+        source,
+        start - PREFIX.len() as u32,
+    ))
+}
+
+fn serialize_snippet_parameters(block: &SnippetBlock, source: &Source<'_>) -> Value {
+    use oxc::ast::ast::Statement;
+
+    const PREFIX: &str = "function f(";
+    if block.params.is_empty() {
+        return json!([]);
+    }
+    let wrapper = format!("{PREFIX}{}) {{}}", block.params);
+    let allocator = oxc::allocator::Allocator::default();
+    let result =
+        oxc::parser::Parser::new(&allocator, &wrapper, oxc::span::SourceType::ts()).parse();
+    let Some(Statement::FunctionDeclaration(function)) = result.program.body.first() else {
+        return json!([]);
+    };
+    let offset = block
+        .params_span
+        .map_or(block.name_span.end, |span| span.start)
+        .saturating_sub(PREFIX.len() as u32);
+    function
+        .params
+        .items
+        .iter()
+        .map(|parameter| estree_binding_pattern(parameter, source, offset))
+        .collect()
+}
+
+fn estree_binding_pat(
+    pat: &oxc::ast::ast::BindingPattern<'_>,
+    source: &Source<'_>,
+    offset: u32,
+) -> Value {
     match pat {
         oxc::ast::ast::BindingPattern::BindingIdentifier(ident) => {
             let start = offset + ident.span.start;
@@ -1492,7 +1309,11 @@ fn estree_binding_pat(pat: &oxc::ast::ast::BindingPattern<'_>, source: &str, off
     }
 }
 
-fn serialize_ts_type(ts_type: &oxc::ast::ast::TSType<'_>, source: &str, offset: u32) -> Value {
+fn serialize_ts_type(
+    ts_type: &oxc::ast::ast::TSType<'_>,
+    source: &Source<'_>,
+    offset: u32,
+) -> Value {
     use oxc::ast::ast::TSType;
     let span = match ts_type {
         TSType::TSStringKeyword(t) => t.span,
@@ -1556,7 +1377,7 @@ fn serialize_ts_type(ts_type: &oxc::ast::ast::TSType<'_>, source: &str, offset: 
 
 fn estree_assignment_target(
     target: &oxc::ast::ast::AssignmentTarget<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     match target {
@@ -1577,7 +1398,7 @@ fn estree_assignment_target(
 
 fn estree_simple_assign_target(
     target: &oxc::ast::ast::SimpleAssignmentTarget<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     match target {
@@ -1614,11 +1435,11 @@ fn filter_whitespace_nodes<'a, 'b>(nodes: &'b [TemplateNode<'a>]) -> Vec<&'b Tem
 fn strip_trailing_whitespace<'a, 'b>(nodes: &'b [TemplateNode<'a>]) -> Vec<&'b TemplateNode<'a>> {
     let mut result: Vec<&TemplateNode> = nodes.iter().collect();
     while let Some(last) = result.last() {
-        if let TemplateNode::Text(t) = last {
-            if t.data.chars().all(|c| c.is_ascii_whitespace()) {
-                result.pop();
-                continue;
-            }
+        if let TemplateNode::Text(t) = last
+            && t.data.chars().all(|c| c.is_ascii_whitespace())
+        {
+            result.pop();
+            continue;
         }
         break;
     }
@@ -1667,7 +1488,7 @@ fn node_span_end(node: &TemplateNode) -> u32 {
 
 fn serialize_filtered_children_ctx(
     nodes: &[TemplateNode],
-    source: &str,
+    source: &Source<'_>,
     default_end: u32,
     in_svelte_head: bool,
 ) -> (Vec<Value>, u32) {
@@ -1741,24 +1562,22 @@ fn decode_entities(s: &str) -> String {
                         // Check if entity starts with a known name followed by non-alnum
                         let mut decoded = false;
                         for known in &["amp", "lt", "gt", "quot", "apos", "nbsp"] {
-                            if entity_name.starts_with(known) {
-                                let rest = &entity_name[known.len()..];
-                                if !rest.is_empty()
-                                    && !rest.starts_with(|c: char| c.is_alphanumeric())
-                                {
-                                    match *known {
-                                        "amp" => result.push('&'),
-                                        "lt" => result.push('<'),
-                                        "gt" => result.push('>'),
-                                        "quot" => result.push('"'),
-                                        "apos" => result.push('\''),
-                                        "nbsp" => result.push('\u{00A0}'),
-                                        _ => {}
-                                    }
-                                    result.push_str(rest);
-                                    decoded = true;
-                                    break;
+                            if let Some(rest) = entity_name.strip_prefix(known)
+                                && !rest.is_empty()
+                                && !rest.starts_with(|c: char| c.is_alphanumeric())
+                            {
+                                match *known {
+                                    "amp" => result.push('&'),
+                                    "lt" => result.push('<'),
+                                    "gt" => result.push('>'),
+                                    "quot" => result.push('"'),
+                                    "apos" => result.push('\''),
+                                    "nbsp" => result.push('\u{00A0}'),
+                                    _ => {}
                                 }
+                                result.push_str(rest);
+                                decoded = true;
+                                break;
                             }
                         }
                         if !decoded {
@@ -1774,7 +1593,11 @@ fn decode_entities(s: &str) -> String {
     result
 }
 
-fn serialize_attribute_modern(attr: &Attribute, meta: &AttributeMeta, source: &str) -> Value {
+fn serialize_attribute_modern(
+    attr: &Attribute,
+    meta: &AttributeMeta,
+    source: &Source<'_>,
+) -> Value {
     match attr {
         Attribute::NormalAttribute { name, value, span } => {
             if name == "@attach" {
@@ -1793,11 +1616,7 @@ fn serialize_attribute_modern(attr: &Attribute, meta: &AttributeMeta, source: &s
                 }
             }
             // Regular attribute
-            let (n_start, n_end) = if name.is_empty() {
-                (meta.name_span.start, meta.name_span.end)
-            } else {
-                (meta.name_span.start, meta.name_span.end)
-            };
+            let (n_start, n_end) = (meta.name_span.start, meta.name_span.end);
             // Modern attribute value: Expression → ExpressionTag, not array
             let value_json = match value {
                 AttributeValue::Expression(expr) => {
@@ -1810,13 +1629,13 @@ fn serialize_attribute_modern(attr: &Attribute, meta: &AttributeMeta, source: &s
                         let inner_pos = expression_span.start;
                         let mut expr = expression_to_estree(source, "", inner_pos);
                         // Modern format: add loc to empty expression
-                        if let Some(obj) = expr.as_object_mut() {
-                            if !obj.contains_key("loc") {
-                                obj.insert(
-                                    "loc".to_string(),
-                                    loc_json_with_char(source, inner_pos, inner_pos),
-                                );
-                            }
+                        if let Some(obj) = expr.as_object_mut()
+                            && !obj.contains_key("loc")
+                        {
+                            obj.insert(
+                                "loc".to_string(),
+                                loc_json_with_char(source, inner_pos, inner_pos),
+                            );
                         }
                         json!({
                             "type": "ExpressionTag",
@@ -1922,7 +1741,7 @@ fn serialize_attribute_modern(attr: &Attribute, meta: &AttributeMeta, source: &s
 fn directive_expression_modern(
     value: &AttributeValue,
     meta: &AttributeMeta,
-    source: &str,
+    source: &Source<'_>,
 ) -> Option<Value> {
     match value {
         AttributeValue::Expression(expr) => {
@@ -1952,7 +1771,7 @@ fn directive_expression_modern(
 fn serialize_attr_value_modern(
     value: &AttributeValue,
     meta: &AttributeMeta,
-    source: &str,
+    source: &Source<'_>,
 ) -> Value {
     match value {
         AttributeValue::True => json!(true),
@@ -2016,7 +1835,7 @@ fn serialize_attr_value_modern(
 fn style_directive_value_modern(
     value: &AttributeValue,
     meta: &AttributeMeta,
-    source: &str,
+    source: &Source<'_>,
 ) -> Value {
     match value {
         AttributeValue::True => json!(true),
@@ -2066,7 +1885,7 @@ fn style_directive_value_modern(
 fn directive_expression_legacy(
     value: &AttributeValue,
     meta: &AttributeMeta,
-    source: &str,
+    source: &Source<'_>,
 ) -> Option<Value> {
     match value {
         AttributeValue::True => None,
@@ -2096,7 +1915,7 @@ fn directive_expression_legacy(
     }
 }
 
-fn serialize_raw_tag_attributes(source: &str, attrs_span: oxc::span::Span) -> Vec<Value> {
+fn serialize_raw_tag_attributes(source: &Source<'_>, attrs_span: oxc::span::Span) -> Vec<Value> {
     let start = attrs_span.start as usize;
     let end = attrs_span.end as usize;
     if start >= end || end > source.len() {
@@ -2247,13 +2066,12 @@ fn convert_css_to_modern(children: &[Value]) -> Vec<Value> {
                     convert_selector_list_modern(prelude);
                 }
                 // Convert block children recursively
-                if let Some(block) = obj.get_mut("block") {
-                    if let Some(block_children) = block.get_mut("children") {
-                        if let Some(arr) = block_children.as_array_mut() {
-                            let converted = convert_css_to_modern(&arr.clone());
-                            *block_children = json!(converted);
-                        }
-                    }
+                if let Some(block) = obj.get_mut("block")
+                    && let Some(block_children) = block.get_mut("children")
+                    && let Some(arr) = block_children.as_array_mut()
+                {
+                    let converted = convert_css_to_modern(&arr.clone());
+                    *block_children = json!(converted);
                 }
             }
             c
@@ -2262,180 +2080,185 @@ fn convert_css_to_modern(children: &[Value]) -> Vec<Value> {
 }
 
 fn convert_selector_list_modern(selector_list: &mut Value) {
-    if let Some(obj) = selector_list.as_object_mut() {
-        if obj.get("type").and_then(|t| t.as_str()) == Some("SelectorList") {
-            // Update end from _full_end if available
-            if let Some(full_end) = obj.get("_full_end").cloned() {
-                obj.insert("end".to_string(), full_end);
-            }
-            obj.remove("_full_end");
-            // Convert children and update end
-            let new_end = if let Some(children) = obj.get("children").and_then(|c| c.as_array()) {
-                let converted: Vec<Value> = children
-                    .iter()
-                    .map(|selector| convert_selector_to_complex(selector))
-                    .collect();
-                let last_end = converted.last().and_then(|l| l.get("end")).cloned();
-                obj.insert("children".to_string(), json!(converted));
-                last_end
-            } else {
-                None
-            };
-            if let Some(end) = new_end {
-                obj.insert("end".to_string(), end);
-            }
+    if let Some(obj) = selector_list.as_object_mut()
+        && obj.get("type").and_then(|t| t.as_str()) == Some("SelectorList")
+    {
+        // Update end from _full_end if available
+        if let Some(full_end) = obj.get("_full_end").cloned() {
+            obj.insert("end".to_string(), full_end);
+        }
+        obj.remove("_full_end");
+        // Convert children and update end
+        let new_end = if let Some(children) = obj.get("children").and_then(|c| c.as_array()) {
+            let converted: Vec<Value> = children.iter().map(convert_selector_to_complex).collect();
+            let last_end = converted.last().and_then(|l| l.get("end")).cloned();
+            obj.insert("children".to_string(), json!(converted));
+            last_end
+        } else {
+            None
+        };
+        if let Some(end) = new_end {
+            obj.insert("end".to_string(), end);
         }
     }
 }
 
 fn convert_selector_to_complex(selector: &Value) -> Value {
-    if let Some(obj) = selector.as_object() {
-        if obj.get("type").and_then(|t| t.as_str()) == Some("Selector") {
-            let start = obj.get("start").cloned().unwrap_or(json!(0));
-            // Use _full_end for modern format (includes pseudo-element parens)
-            let end = obj
-                .get("_full_end")
-                .cloned()
-                .unwrap_or_else(|| obj.get("end").cloned().unwrap_or(json!(0)));
-            let children = obj
-                .get("children")
-                .and_then(|c| c.as_array())
-                .cloned()
-                .unwrap_or_default();
+    if let Some(obj) = selector.as_object()
+        && obj.get("type").and_then(|t| t.as_str()) == Some("Selector")
+    {
+        let start = obj.get("start").cloned().unwrap_or(json!(0));
+        // Use _full_end for modern format (includes pseudo-element parens)
+        let end = obj
+            .get("_full_end")
+            .cloned()
+            .unwrap_or_else(|| obj.get("end").cloned().unwrap_or(json!(0)));
+        let children = obj
+            .get("children")
+            .and_then(|c| c.as_array())
+            .cloned()
+            .unwrap_or_default();
 
-            // Group children into RelativeSelectors (split on Combinator)
-            let mut relative_selectors = Vec::new();
-            let mut current_selectors = Vec::new();
-            let mut current_combinator = Value::Null;
-            let mut rel_start = start.clone();
+        // Group children into RelativeSelectors (split on Combinator)
+        let mut relative_selectors = Vec::new();
+        let mut current_selectors = Vec::new();
+        let mut current_combinator = Value::Null;
+        let mut rel_start = start.clone();
 
-            for child in &children {
-                let child_type = child.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                if child_type == "Combinator" {
-                    if !current_selectors.is_empty() {
-                        let rel_end = current_selectors
-                            .last()
-                            .and_then(|s: &Value| s.get("end"))
-                            .cloned()
-                            .unwrap_or(json!(0));
-                        relative_selectors.push(json!({
-                            "type": "RelativeSelector",
-                            "combinator": current_combinator,
-                            "start": rel_start,
-                            "end": rel_end,
-                            "selectors": current_selectors
-                        }));
-                        current_selectors = Vec::new();
-                    }
-                    current_combinator = child.clone();
-                    rel_start = child.get("start").cloned().unwrap_or(json!(0));
-                } else {
-                    // Recursively convert args in PseudoClassSelectors
-                    let mut c = child.clone();
-                    if let Some(obj) = c.as_object_mut() {
-                        if let Some(args) = obj.get_mut("args") {
-                            convert_selector_list_modern(args);
-                        }
-                    }
-                    current_selectors.push(c);
+        for child in &children {
+            let child_type = child.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            if child_type == "Combinator" {
+                if !current_selectors.is_empty() {
+                    let rel_end = current_selectors
+                        .last()
+                        .and_then(|s: &Value| s.get("end"))
+                        .cloned()
+                        .unwrap_or(json!(0));
+                    relative_selectors.push(json!({
+                        "type": "RelativeSelector",
+                        "combinator": current_combinator,
+                        "start": rel_start,
+                        "end": rel_end,
+                        "selectors": current_selectors
+                    }));
+                    current_selectors = Vec::new();
                 }
+                current_combinator = child.clone();
+                rel_start = child.get("start").cloned().unwrap_or(json!(0));
+            } else {
+                // Recursively convert args in PseudoClassSelectors
+                let mut c = child.clone();
+                if let Some(obj) = c.as_object_mut()
+                    && let Some(args) = obj.get_mut("args")
+                {
+                    convert_selector_list_modern(args);
+                }
+                current_selectors.push(c);
             }
-            if !current_selectors.is_empty() {
-                // Use the full selector end (includes pseudo-element parens)
-                let rel_end = end.clone();
-                relative_selectors.push(json!({
-                    "type": "RelativeSelector",
-                    "combinator": current_combinator,
-                    "start": rel_start,
-                    "end": rel_end,
-                    "selectors": current_selectors
-                }));
-            }
-
-            return json!({
-                "type": "ComplexSelector",
-                "start": start,
-                "end": end,
-                "children": relative_selectors
-            });
         }
+        if !current_selectors.is_empty() {
+            // Use the full selector end (includes pseudo-element parens)
+            let rel_end = end.clone();
+            relative_selectors.push(json!({
+                "type": "RelativeSelector",
+                "combinator": current_combinator,
+                "start": rel_start,
+                "end": rel_end,
+                "selectors": current_selectors
+            }));
+        }
+
+        return json!({
+            "type": "ComplexSelector",
+            "start": start,
+            "end": end,
+            "children": relative_selectors
+        });
     }
     selector.clone()
 }
 
-/// Convert byte offsets to character offsets in a JSON value tree.
-fn convert_byte_to_char_offsets(value: &mut Value, source: &str) {
+/// Convert the byte offsets in a JSON tree to the UTF-16 offsets JavaScript uses.
+fn convert_byte_to_char_offsets(value: &mut Value, source: &Source<'_>) {
+    if source.is_ascii() {
+        return;
+    }
+    // The UTF-16 offset of each byte. An offset past the end is the end.
+    let mut offsets = Vec::with_capacity(source.len() + 1);
+    let mut utf16_offset = 0;
+    for ch in source.chars() {
+        offsets.extend(std::iter::repeat_n(utf16_offset, ch.len_utf8()));
+        utf16_offset += ch.len_utf16();
+    }
+    offsets.push(utf16_offset);
+    convert_offsets(value, &offsets);
+}
+
+fn convert_offsets(value: &mut Value, offsets: &[usize]) {
     match value {
         Value::Object(map) => {
-            for key in &["start", "end", "character"] {
-                if let Some(v) = map.get_mut(*key) {
-                    if let Some(n) = v.as_u64() {
-                        *v = json!(byte_to_char_offset(source, n as usize));
-                    }
+            for (key, value) in map {
+                if matches!(key.as_str(), "start" | "end" | "character")
+                    && let Some(offset) = value.as_u64()
+                {
+                    *value = json!(offsets[(offset as usize).min(offsets.len() - 1)]);
+                } else {
+                    convert_offsets(value, offsets);
                 }
             }
-            for (_, v) in map.iter_mut() {
-                convert_byte_to_char_offsets(v, source);
-            }
         }
-        Value::Array(arr) => {
-            for v in arr.iter_mut() {
-                convert_byte_to_char_offsets(v, source);
+        Value::Array(values) => {
+            for value in values {
+                convert_offsets(value, offsets);
             }
         }
         _ => {}
     }
 }
 
-/// Serialize a `SvelteAst` to the legacy Svelte JSON format.
 /// Serialize a `SvelteAst` to the modern Svelte 5 JSON format.
 pub fn to_modern_json(ast: &SvelteAst, source: &str) -> Value {
+    let source = &Source::new(source);
     let mut fragment = serialize_fragment_modern(&ast.html, source);
 
     // Extract <svelte:options> from fragment and put in root.options
     let mut options_val = Value::Null;
-    if let Some(nodes) = fragment.get_mut("nodes") {
-        if let Some(arr) = nodes.as_array_mut() {
-            if let Some(idx) = arr
-                .iter()
-                .position(|n| n.get("type").and_then(|t| t.as_str()) == Some("SvelteOptionsRaw"))
-            {
-                let options_node = arr.remove(idx);
-                let attrs = options_node.get("attributes").cloned().unwrap_or(json!([]));
-                let mut opts = json!({
-                    "start": options_node.get("start"),
-                    "end": options_node.get("end"),
-                    "attributes": attrs.clone()
-                });
-                // Extract specific option values from attributes
-                if let Some(attr_arr) = attrs.as_array() {
-                    for attr in attr_arr {
-                        let name = attr.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                        match name {
-                            "customElement" => {
-                                if let Some(val) = attr.get("value") {
-                                    if let Some(arr) = val.as_array() {
-                                        if let Some(text) = arr.first() {
-                                            if let Some(data) =
-                                                text.get("data").and_then(|d| d.as_str())
-                                            {
-                                                opts["customElement"] = json!({ "tag": data });
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            "runes" => {
-                                // runes={true} → runes: true
-                                opts["runes"] = json!(true);
-                            }
-                            _ => {}
+    if let Some(nodes) = fragment.get_mut("nodes")
+        && let Some(arr) = nodes.as_array_mut()
+        && let Some(idx) = arr
+            .iter()
+            .position(|n| n.get("type").and_then(|t| t.as_str()) == Some("SvelteOptionsRaw"))
+    {
+        let options_node = arr.remove(idx);
+        let attrs = options_node.get("attributes").cloned().unwrap_or(json!([]));
+        let mut opts = json!({
+            "start": options_node.get("start"),
+            "end": options_node.get("end"),
+            "attributes": attrs.clone()
+        });
+        // Extract specific option values from attributes
+        if let Some(attr_arr) = attrs.as_array() {
+            for attr in attr_arr {
+                let name = attr.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                match name {
+                    "customElement" => {
+                        if let Some(val) = attr.get("value")
+                            && let Some(arr) = val.as_array()
+                            && let Some(text) = arr.first()
+                            && let Some(data) = text.get("data").and_then(|d| d.as_str())
+                        {
+                            opts["customElement"] = json!({ "tag": data });
                         }
                     }
+                    "runes" => {
+                        // runes={true} → runes: true
+                        opts["runes"] = json!(true);
+                    }
+                    _ => {}
                 }
-                options_val = opts;
             }
         }
+        options_val = opts;
     }
 
     let end = source.len() as u32;
@@ -2625,20 +2448,18 @@ pub fn to_modern_json(ast: &SvelteAst, source: &str) -> Value {
     });
     root["comments"] = json!(js_comments);
 
-    if has_multibyte(source) {
-        convert_byte_to_char_offsets(&mut root, source);
-    }
+    convert_byte_to_char_offsets(&mut root, source);
 
     root
 }
 
-fn serialize_fragment_modern(fragment: &Fragment, source: &str) -> Value {
+fn serialize_fragment_modern(fragment: &Fragment, source: &Source<'_>) -> Value {
     serialize_fragment_modern_ctx(fragment, source, false, false)
 }
 
 fn serialize_fragment_modern_ctx(
     fragment: &Fragment,
-    source: &str,
+    source: &Source<'_>,
     in_shadow_root: bool,
     in_svelte_head: bool,
 ) -> Value {
@@ -2646,12 +2467,11 @@ fn serialize_fragment_modern_ctx(
         .nodes
         .iter()
         .filter(|n| {
-            if let TemplateNode::Text(t) = n {
-                if t.data.chars().all(|c| c.is_ascii_whitespace())
-                    && t.span.end as usize >= source.len() - 1
-                {
-                    return false;
-                }
+            if let TemplateNode::Text(t) = n
+                && t.data.chars().all(|c| c.is_ascii_whitespace())
+                && t.span.end as usize >= source.len() - 1
+            {
+                return false;
             }
             true
         })
@@ -2661,11 +2481,6 @@ fn serialize_fragment_modern_ctx(
         "type": "Fragment",
         "nodes": nodes
     })
-}
-
-#[allow(dead_code)]
-fn serialize_node_modern(node: &TemplateNode, source: &str) -> Value {
-    serialize_node_modern_ctx(node, source, false, false)
 }
 
 /// Translate a span end to the JSON value the modern + legacy serializers
@@ -2690,7 +2505,7 @@ fn span_end_or_unclosed(end: u32, unclosed_at_eof_outer: bool) -> Value {
 /// (which `parse_if_block` sets only on chain links).
 fn serialize_ifblock_modern_with_chain_end(
     block: &IfBlock,
-    source: &str,
+    source: &Source<'_>,
     in_shadow_root: bool,
     in_svelte_head: bool,
     chain_root_end: u32,
@@ -2754,7 +2569,7 @@ fn serialize_ifblock_modern_with_chain_end(
 
 fn serialize_node_modern_ctx(
     node: &TemplateNode,
-    source: &str,
+    source: &Source<'_>,
     in_shadow_root: bool,
     in_svelte_head: bool,
 ) -> Value {
@@ -2874,31 +2689,12 @@ fn serialize_node_modern_ctx(
                 Value::Null
             } else if context_str.starts_with('[') || context_str.starts_with('{') {
                 // Destructured pattern — parse with OXC
-                let wrapper = format!("var {} = x", context_str);
-                use oxc::allocator::Allocator;
-                use oxc::parser::Parser;
-                use oxc::span::SourceType;
-                let alloc = Allocator::default();
-                let result = Parser::new(&alloc, &wrapper, SourceType::mjs()).parse();
-                if let Some(stmt) = result.program.body.first() {
-                    if let oxc::ast::ast::Statement::VariableDeclaration(decl) = stmt {
-                        if let Some(declarator) = decl.declarations.first() {
-                            let mut pat = estree_binding_pat(&declarator.id, source, ctx_start - 4);
-                            // Add loc and adjust columns for destructured patterns
-                            if let Some(obj) = pat.as_object_mut() {
-                                let s =
-                                    obj.get("start").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                                let e = obj.get("end").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                                obj.insert("loc".to_string(), loc_json(source, s, e));
-                            }
-                            adjust_binding_columns(&mut pat, source);
-                            pat
-                        } else {
-                            json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
-                        }
-                    } else {
-                        json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
-                    }
+                if let Some(mut pat) = destructured_context(context_str, source, ctx_start) {
+                    let start = pat["start"].as_u64().unwrap_or(0) as u32;
+                    let end = pat["end"].as_u64().unwrap_or(0) as u32;
+                    pat["loc"] = loc_json(source, start, end);
+                    adjust_binding_columns(&mut pat);
+                    pat
                 } else {
                     json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
                 }
@@ -2919,11 +2715,11 @@ fn serialize_node_modern_ctx(
                 "body": body,
                 "context": context
             });
-            if let Some(key) = &block.key {
-                if let Some(key_span) = block.key_span {
-                    let key_start = trimmed_span_start(key_span, key);
-                    obj["key"] = expression_to_estree(source, key.trim(), key_start);
-                }
+            if let Some(key) = &block.key
+                && let Some(key_span) = block.key_span
+            {
+                let key_start = trimmed_span_start(key_span, key);
+                obj["key"] = expression_to_estree(source, key.trim(), key_start);
             }
             if let Some(idx) = &block.index {
                 obj["index"] = json!(idx);
@@ -3020,36 +2816,7 @@ fn serialize_node_modern_ctx(
             };
 
             // Parse parameters
-            let parameters = if !block.params.is_empty() {
-                let wrapper = format!("function f({}) {{}}", block.params);
-                use oxc::allocator::Allocator;
-                use oxc::parser::Parser;
-                use oxc::span::SourceType;
-                let alloc = Allocator::default();
-                let result = Parser::new(&alloc, &wrapper, SourceType::ts()).parse();
-                if let Some(stmt) = result.program.body.first() {
-                    if let oxc::ast::ast::Statement::FunctionDeclaration(func) = stmt {
-                        let params_offset = block
-                            .params_span
-                            .map(|s| s.start)
-                            .unwrap_or(block.name_span.end)
-                            .saturating_sub(11);
-                        let params: Vec<Value> = func
-                            .params
-                            .items
-                            .iter()
-                            .map(|p| estree_binding_pattern(p, source, params_offset))
-                            .collect();
-                        json!(params)
-                    } else {
-                        json!([])
-                    }
-                } else {
-                    json!([])
-                }
-            } else {
-                json!([])
-            };
+            let parameters = serialize_snippet_parameters(block, source);
 
             let mut snippet_json = json!({
                 "type": "SnippetBlock",
@@ -3109,6 +2876,7 @@ fn serialize_node_modern_ctx(
 
 /// Serialize a `SvelteAst` to the legacy Svelte JSON format.
 pub fn to_legacy_json(ast: &SvelteAst, source: &str) -> Value {
+    let source = &Source::new(source);
     let has_blocks = ast.css.is_some() || ast.instance.is_some() || ast.module.is_some();
     // Find the end of the last script/style block for filtering trailing whitespace
     let last_block_end = [
@@ -3269,14 +3037,12 @@ pub fn to_legacy_json(ast: &SvelteAst, source: &str) -> Value {
     }
 
     // Convert byte offsets to character offsets for sources with multi-byte characters
-    if has_multibyte(source) {
-        convert_byte_to_char_offsets(&mut root, source);
-    }
+    convert_byte_to_char_offsets(&mut root, source);
 
     root
 }
 
-fn serialize_css_legacy(style: &Style, _source: &str) -> Value {
+fn serialize_css_legacy(style: &Style, _source: &Source<'_>) -> Value {
     let content_start = style.content_span.start;
     let content_end = style.content_span.end;
 
@@ -3324,7 +3090,7 @@ fn html_comments_before<'a>(nodes: &'a [TemplateNode<'a>], before: u32) -> Vec<&
 
 fn serialize_script_legacy(
     script: &Script,
-    source: &str,
+    source: &Source<'_>,
     context: &str,
     leading_html_comments: &[&Comment],
 ) -> Value {
@@ -3507,16 +3273,10 @@ fn serialize_script_legacy(
     })
 }
 
-#[allow(dead_code)]
-fn offset_to_loc_json(text: &str, offset: usize) -> Value {
-    let (line, col) = offset_to_loc(text, offset);
-    json!({ "line": line, "column": col })
-}
-
 /// Serialize a JS statement to legacy estree JSON.
 fn serialize_statement_legacy(
     stmt: &oxc::ast::ast::Statement<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     use oxc::ast::ast::Statement;
@@ -3533,34 +3293,31 @@ fn serialize_statement_legacy(
                     let mut id = estree_binding_pat(&d.id, source, offset);
                     let init = d.init.as_ref().map(|e| estree_expr(e, source, offset));
                     // Add typeAnnotation from VariableDeclarator to the id
-                    if let Some(type_ann) = &d.type_annotation {
-                        if let Some(id_obj) = id.as_object_mut() {
-                            let ann_start = offset + type_ann.span.start;
-                            let ann_end = offset + type_ann.span.end;
-                            // Extend id end to include type annotation
-                            id_obj.insert("end".to_string(), json!(ann_end));
-                            let type_node =
-                                serialize_ts_type(&type_ann.type_annotation, source, offset);
-                            id_obj.insert(
-                                "typeAnnotation".to_string(),
-                                json!({
-                                    "type": "TSTypeAnnotation",
-                                    "start": ann_start,
-                                    "end": ann_end,
-                                    "loc": loc_json(source, ann_start, ann_end),
-                                    "typeAnnotation": type_node
-                                }),
-                            );
-                            // Update loc end
-                            if let Some(loc) = id_obj.get_mut("loc") {
-                                if let Some(loc_obj) = loc.as_object_mut() {
-                                    let (el, ec) = offset_to_loc(source, ann_end as usize);
-                                    loc_obj.insert(
-                                        "end".to_string(),
-                                        json!({"line": el, "column": ec}),
-                                    );
-                                }
-                            }
+                    if let Some(type_ann) = &d.type_annotation
+                        && let Some(id_obj) = id.as_object_mut()
+                    {
+                        let ann_start = offset + type_ann.span.start;
+                        let ann_end = offset + type_ann.span.end;
+                        // Extend id end to include type annotation
+                        id_obj.insert("end".to_string(), json!(ann_end));
+                        let type_node =
+                            serialize_ts_type(&type_ann.type_annotation, source, offset);
+                        id_obj.insert(
+                            "typeAnnotation".to_string(),
+                            json!({
+                                "type": "TSTypeAnnotation",
+                                "start": ann_start,
+                                "end": ann_end,
+                                "loc": loc_json(source, ann_start, ann_end),
+                                "typeAnnotation": type_node
+                            }),
+                        );
+                        // Update loc end
+                        if let Some(loc) = id_obj.get_mut("loc")
+                            && let Some(loc_obj) = loc.as_object_mut()
+                        {
+                            let (el, ec) = offset_to_loc(source, ann_end as usize);
+                            loc_obj.insert("end".to_string(), json!({"line": el, "column": ec}));
                         }
                     }
                     json!({
@@ -3780,7 +3537,7 @@ fn serialize_statement_legacy(
 
 fn serialize_statement_legacy_from_decl(
     decl: &oxc::ast::ast::Declaration<'_>,
-    source: &str,
+    source: &Source<'_>,
     offset: u32,
 ) -> Value {
     use oxc::ast::ast::Declaration;
@@ -3849,7 +3606,7 @@ fn serialize_statement_legacy_from_decl(
 
 fn serialize_fragment_legacy_root(
     fragment: &Fragment,
-    source: &str,
+    source: &Source<'_>,
     has_blocks: bool,
     last_block_end: u32,
 ) -> Value {
@@ -3869,12 +3626,12 @@ fn serialize_fragment_legacy_root(
         let mut nodes: Vec<&TemplateNode> = fragment.nodes.iter().collect();
         // Only strip the LAST node if it's whitespace after the last block
         while let Some(last) = nodes.last() {
-            if let TemplateNode::Text(t) = last {
-                if t.data.chars().all(|c| c.is_ascii_whitespace()) && t.span.start >= last_block_end
-                {
-                    nodes.pop();
-                    continue;
-                }
+            if let TemplateNode::Text(t) = last
+                && t.data.chars().all(|c| c.is_ascii_whitespace())
+                && t.span.start >= last_block_end
+            {
+                nodes.pop();
+                continue;
             }
             break;
         }
@@ -3960,7 +3717,7 @@ fn node_unclosed_at_eof_outer(node: &TemplateNode) -> bool {
 /// for outer chain links and chain roots) — JS `lastIndexOf` with
 /// negative `fromIndex` coerces to `0`, returning `0` when source[0] is
 /// `{` (always true at a chain root).
-fn legacy_lastindexof_open_brace(source: &str, end_value: i64) -> u32 {
+fn legacy_lastindexof_open_brace(source: &Source<'_>, end_value: i64) -> u32 {
     let from_index = end_value - 1;
     if from_index < 0 {
         return 0;
@@ -3995,37 +3752,15 @@ fn legacy_ifblock_effective_end(block: &IfBlock, outer_end: u32) -> i64 {
     }
 }
 
-#[allow(dead_code)]
-fn serialize_fragment_legacy(fragment: &Fragment, source: &str) -> Value {
-    // Root fragment: only strip trailing whitespace, keep all other nodes
-    let filtered = strip_trailing_whitespace(&fragment.nodes);
-    let children: Vec<Value> = filtered
-        .iter()
-        .map(|n| serialize_node_legacy(n, source))
-        .collect();
-    let end = filtered
-        .last()
-        .map(|n| node_span_end(n))
-        .unwrap_or(fragment.span.end);
-    // Fragment start: use the first non-whitespace-text node's start position
-    let start = filtered.iter()
-        .find(|n| !matches!(n, TemplateNode::Text(t) if t.data.chars().all(|c| c.is_ascii_whitespace())))
-        .map(|n| node_span_start(n))
-        .or_else(|| filtered.first().map(|n| node_span_start(n)))
-        .unwrap_or(fragment.span.start);
-    json!({
-        "type": "Fragment",
-        "start": start,
-        "end": end,
-        "children": children
-    })
-}
-
-fn serialize_node_legacy(node: &TemplateNode, source: &str) -> Value {
+fn serialize_node_legacy(node: &TemplateNode, source: &Source<'_>) -> Value {
     serialize_node_legacy_ctx(node, source, false)
 }
 
-fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: bool) -> Value {
+fn serialize_node_legacy_ctx(
+    node: &TemplateNode,
+    source: &Source<'_>,
+    in_svelte_head: bool,
+) -> Value {
     match node {
         TemplateNode::Text(t) => serialize_text_legacy(t, true),
         TemplateNode::Comment(c) => {
@@ -4058,10 +3793,10 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                 .children
                 .iter()
                 .map(|n| {
-                    if el.name == "style" {
-                        if let TemplateNode::Text(text) = n {
-                            return serialize_text_legacy(text, false);
-                        }
+                    if el.name == "style"
+                        && let TemplateNode::Text(text) = n
+                    {
+                        return serialize_text_legacy(text, false);
                     }
                     serialize_node_legacy_ctx(n, source, child_in_svelte_head)
                 })
@@ -4077,8 +3812,8 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                 "expression"
             };
 
-            if el.name == "svelte:component" || el.name == "svelte:element" {
-                if let Some(idx) = filtered_attrs.iter().position(|(attr, _)| {
+            if (el.name == "svelte:component" || el.name == "svelte:element")
+                && let Some(idx) = filtered_attrs.iter().position(|(attr, _)| {
                     matches!(attr, Attribute::NormalAttribute { name, .. } if name == "this")
                 }) {
                     let (this_attr, this_meta) = filtered_attrs.remove(idx);
@@ -4100,8 +3835,8 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                             }
                             AttributeValue::Concat(parts) => {
                                 // Single expression in concat: ="{expr}"
-                                if parts.len() == 1 {
-                                    if let AttributeValuePart::Expression(expr) = &parts[0] {
+                                if parts.len() == 1
+                                    && let AttributeValuePart::Expression(expr) = &parts[0] {
                                         let expression_span = this_meta
                                             .parts
                                             .first()
@@ -4114,13 +3849,11 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                                                 trimmed_span_start(expression_span, expr),
                                             ));
                                     }
-                                }
                             }
                             _ => {}
                         }
                     }
                 }
-            }
 
             let el_type =
                 if el.name.starts_with(|c: char| c.is_uppercase()) || el.name.contains('.') {
@@ -4241,72 +3974,63 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                 "expression": expression_to_estree(source, block.test.trim(), expr_start),
                 "children": children
             });
-            if let Some(alt) = &block.alternate {
-                match alt.as_ref() {
-                    TemplateNode::IfBlock(alt_block) => {
-                        // Vendor's legacy converter computes the ElseBlock's
-                        // `end` via `source.lastIndexOf('{', node.end - 1)`
-                        // (where `node` is the *outer* IfBlock containing
-                        // the alternate) and its `start` via
-                        // `nodes.at(0)?.start ?? end`. The same algorithm
-                        // works for both closed chains and unclosed-at-EOF
-                        // chains — when the outer is unclosed the effective
-                        // end is `-1` and `lastIndexOf` returns `0`; when
-                        // it's closed, `lastIndexOf` finds the `{` of the
-                        // closing `{/if}`, which always matches what
-                        // `parse_if_block`'s span recorded. Replacing the
-                        // old `(alt_block.span.start, alt_block.span.end)`
-                        // shortcut with the lastIndexOf algorithm fixes the
-                        // unclosed-`{#if a}{:else}` case where the
-                        // synthetic-else's `body_start` (after the `}` of
-                        // `{:else}`) doesn't match vendor's `{` anchor.
-                        let outer_effective_end =
-                            legacy_ifblock_effective_end(block, block.span.end);
-                        let else_anchor =
-                            legacy_lastindexof_open_brace(source, outer_effective_end);
-                        if alt_block.test.is_empty() && !alt_block.elseif {
-                            // {:else} block
-                            let (else_children, _) = serialize_filtered_children_ctx(
-                                &alt_block.consequent.nodes,
-                                source,
-                                alt_block.span.end,
-                                in_svelte_head,
-                            );
-                            let else_start = alt_block
-                                .consequent
-                                .nodes
-                                .first()
-                                .map(node_span_start)
-                                .unwrap_or(else_anchor);
-                            obj["else"] = json!({
-                                "type": "ElseBlock",
-                                "start": else_start,
-                                "end": else_anchor,
-                                "children": else_children
-                            });
-                        } else {
-                            // {:else if ...} block — wrap IfBlock in an ElseBlock.
-                            let inner = serialize_elseif_block(
-                                alt_block,
-                                source,
-                                block.span.end,
-                                in_svelte_head,
-                            );
-                            let else_start = alt_block
-                                .consequent
-                                .nodes
-                                .first()
-                                .map(node_span_start)
-                                .unwrap_or(else_anchor);
-                            obj["else"] = json!({
-                                "type": "ElseBlock",
-                                "start": else_start,
-                                "end": else_anchor,
-                                "children": [inner]
-                            });
-                        }
-                    }
-                    _ => {}
+            if let Some(alt) = &block.alternate
+                && let TemplateNode::IfBlock(alt_block) = alt.as_ref()
+            {
+                // Vendor's legacy converter computes the ElseBlock's
+                // `end` via `source.lastIndexOf('{', node.end - 1)`
+                // (where `node` is the *outer* IfBlock containing
+                // the alternate) and its `start` via
+                // `nodes.at(0)?.start ?? end`. The same algorithm
+                // works for both closed chains and unclosed-at-EOF
+                // chains — when the outer is unclosed the effective
+                // end is `-1` and `lastIndexOf` returns `0`; when
+                // it's closed, `lastIndexOf` finds the `{` of the
+                // closing `{/if}`, which always matches what
+                // `parse_if_block`'s span recorded. Replacing the
+                // old `(alt_block.span.start, alt_block.span.end)`
+                // shortcut with the lastIndexOf algorithm fixes the
+                // unclosed-`{#if a}{:else}` case where the
+                // synthetic-else's `body_start` (after the `}` of
+                // `{:else}`) doesn't match vendor's `{` anchor.
+                let outer_effective_end = legacy_ifblock_effective_end(block, block.span.end);
+                let else_anchor = legacy_lastindexof_open_brace(source, outer_effective_end);
+                if alt_block.test.is_empty() && !alt_block.elseif {
+                    // {:else} block
+                    let (else_children, _) = serialize_filtered_children_ctx(
+                        &alt_block.consequent.nodes,
+                        source,
+                        alt_block.span.end,
+                        in_svelte_head,
+                    );
+                    let else_start = alt_block
+                        .consequent
+                        .nodes
+                        .first()
+                        .map(node_span_start)
+                        .unwrap_or(else_anchor);
+                    obj["else"] = json!({
+                        "type": "ElseBlock",
+                        "start": else_start,
+                        "end": else_anchor,
+                        "children": else_children
+                    });
+                } else {
+                    // {:else if ...} block — wrap IfBlock in an ElseBlock.
+                    let inner =
+                        serialize_elseif_block(alt_block, source, block.span.end, in_svelte_head);
+                    let else_start = alt_block
+                        .consequent
+                        .nodes
+                        .first()
+                        .map(node_span_start)
+                        .unwrap_or(else_anchor);
+                    obj["else"] = json!({
+                        "type": "ElseBlock",
+                        "start": else_start,
+                        "end": else_anchor,
+                        "children": [inner]
+                    });
                 }
             }
             obj
@@ -4330,25 +4054,9 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
             } else if context_str.starts_with('[') || context_str.starts_with('{') {
                 // Destructured pattern — parse with oxc
                 // Wrap in a var declaration to parse as a pattern
-                let wrapper = format!("var {} = x", context_str);
-                use oxc::allocator::Allocator;
-                use oxc::parser::Parser;
-                use oxc::span::SourceType;
-                let alloc = Allocator::default();
-                let result = Parser::new(&alloc, &wrapper, SourceType::mjs()).parse();
-                if let Some(stmt) = result.program.body.first() {
-                    if let oxc::ast::ast::Statement::VariableDeclaration(decl) = stmt {
-                        if let Some(declarator) = decl.declarations.first() {
-                            // Offset: ctx_start minus the "var " prefix (4 chars)
-                            let mut pat = estree_binding_pat(&declarator.id, source, ctx_start - 4);
-                            adjust_binding_columns(&mut pat, source);
-                            pat
-                        } else {
-                            json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
-                        }
-                    } else {
-                        json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
-                    }
+                if let Some(mut pat) = destructured_context(context_str, source, ctx_start) {
+                    adjust_binding_columns(&mut pat);
+                    pat
                 } else {
                     json!({ "type": "Identifier", "name": context_str, "start": ctx_start, "end": ctx_end })
                 }
@@ -4375,11 +4083,11 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
                 obj["index"] = json!(idx);
             }
 
-            if let Some(key) = &block.key {
-                if let Some(key_span) = block.key_span {
-                    let key_start = trimmed_span_start(key_span, key);
-                    obj["key"] = expression_to_estree(source, key.trim(), key_start);
-                }
+            if let Some(key) = &block.key
+                && let Some(key_span) = block.key_span
+            {
+                let key_start = trimmed_span_start(key_span, key);
+                obj["key"] = expression_to_estree(source, key.trim(), key_start);
             }
 
             if let Some(fb) = &block.fallback {
@@ -4587,37 +4295,7 @@ fn serialize_node_legacy_ctx(node: &TemplateNode, source: &str, in_svelte_head: 
             });
 
             // Parse parameters if present
-            let parameters = if !block.params.is_empty() {
-                // Parse as function params using oxc
-                let wrapper = format!("function f({}) {{}}", block.params);
-                use oxc::allocator::Allocator;
-                use oxc::parser::Parser;
-                use oxc::span::SourceType;
-                let alloc = Allocator::default();
-                let result = Parser::new(&alloc, &wrapper, SourceType::ts()).parse();
-                if let Some(stmt) = result.program.body.first() {
-                    if let oxc::ast::ast::Statement::FunctionDeclaration(func) = stmt {
-                        let params_offset = block
-                            .params_span
-                            .map(|s| s.start)
-                            .unwrap_or(block.name_span.end)
-                            .saturating_sub(11);
-                        let params: Vec<Value> = func
-                            .params
-                            .items
-                            .iter()
-                            .map(|p| estree_binding_pattern(p, source, params_offset))
-                            .collect();
-                        json!(params)
-                    } else {
-                        json!([])
-                    }
-                } else {
-                    json!([])
-                }
-            } else {
-                json!([])
-            };
+            let parameters = serialize_snippet_parameters(block, source);
 
             let mut obj = json!({
                 "type": "SnippetBlock",
@@ -4651,7 +4329,7 @@ fn serialize_text_legacy(text: &Text, include_raw: bool) -> Value {
     value
 }
 
-fn serialize_debug_identifiers(debug: &DebugTag, source: &str) -> Vec<Value> {
+fn serialize_debug_identifiers(debug: &DebugTag, source: &Source<'_>) -> Vec<Value> {
     debug
         .identifiers
         .iter()
@@ -4668,7 +4346,7 @@ fn serialize_debug_identifiers(debug: &DebugTag, source: &str) -> Vec<Value> {
         .collect()
 }
 
-fn serialize_const_declaration_modern(const_tag: &ConstTag, source: &str) -> Value {
+fn serialize_const_declaration_modern(const_tag: &ConstTag, source: &Source<'_>) -> Value {
     use oxc::allocator::Allocator;
     use oxc::parser::Parser;
     use oxc::span::SourceType;
@@ -4700,7 +4378,7 @@ fn serialize_const_declaration_modern(const_tag: &ConstTag, source: &str) -> Val
     declaration
 }
 
-fn serialize_declaration_tag(tag: &DeclarationTag, source: &str) -> Value {
+fn serialize_declaration_tag(tag: &DeclarationTag, source: &Source<'_>) -> Value {
     use oxc::allocator::Allocator;
     use oxc::parser::Parser;
     use oxc::span::SourceType;
@@ -4716,7 +4394,7 @@ fn serialize_declaration_tag(tag: &DeclarationTag, source: &str) -> Value {
         })
 }
 
-fn serialize_const_expression_legacy(const_tag: &ConstTag, source: &str) -> Value {
+fn serialize_const_expression_legacy(const_tag: &ConstTag, source: &Source<'_>) -> Value {
     let expr_start = trimmed_span_start(const_tag.declaration_span, &const_tag.declaration);
     let mut expression = expression_to_estree(source, const_tag.declaration.trim(), expr_start);
     if let Some(obj) = expression.as_object_mut() {
@@ -4728,15 +4406,15 @@ fn serialize_const_expression_legacy(const_tag: &ConstTag, source: &str) -> Valu
     expression
 }
 
-fn add_character_to_locs(value: &mut Value, source: &str) {
+fn add_character_to_locs(value: &mut Value, source: &Source<'_>) {
     match value {
         Value::Object(obj) => {
             let start = obj.get("start").and_then(|v| v.as_u64()).map(|v| v as u32);
             let end = obj.get("end").and_then(|v| v.as_u64()).map(|v| v as u32);
-            if obj.contains_key("loc") {
-                if let (Some(start), Some(end)) = (start, end) {
-                    obj.insert("loc".to_string(), loc_json_with_char(source, start, end));
-                }
+            if obj.contains_key("loc")
+                && let (Some(start), Some(end)) = (start, end)
+            {
+                obj.insert("loc".to_string(), loc_json_with_char(source, start, end));
             }
             for child in obj.values_mut() {
                 add_character_to_locs(child, source);
@@ -4757,7 +4435,7 @@ fn add_character_to_locs(value: &mut Value, source: &str) {
 /// block carries the `unclosed_at_eof_outer` flag).
 fn serialize_elseif_block(
     block: &IfBlock,
-    source: &str,
+    source: &Source<'_>,
     outer_end: u32,
     in_svelte_head: bool,
 ) -> Value {
@@ -4790,46 +4468,50 @@ fn serialize_elseif_block(
     // Handle nested alternates. The current block (`block`) is the outer
     // for these; its effective end determines the ElseBlock anchor via
     // vendor's `legacy.js`'s `source.lastIndexOf('{', outer.end - 1)`.
-    if let Some(alt) = &block.alternate {
-        if let TemplateNode::IfBlock(alt_block) = alt.as_ref() {
-            let else_anchor = legacy_lastindexof_open_brace(source, block_effective_end);
-            let else_start = alt_block
-                .consequent
-                .nodes
-                .first()
-                .map(node_span_start)
-                .unwrap_or(else_anchor);
-            if alt_block.test.is_empty() && !alt_block.elseif {
-                // {:else} block
-                let (else_children, _) = serialize_filtered_children_ctx(
-                    &alt_block.consequent.nodes,
-                    source,
-                    alt_block.span.end,
-                    in_svelte_head,
-                );
-                obj["else"] = json!({
-                    "type": "ElseBlock",
-                    "start": else_start,
-                    "end": else_anchor,
-                    "children": else_children
-                });
-            } else {
-                // Nested {:else if ...}
-                let inner = serialize_elseif_block(alt_block, source, outer_end, in_svelte_head);
-                obj["else"] = json!({
-                    "type": "ElseBlock",
-                    "start": else_start,
-                    "end": else_anchor,
-                    "children": [inner]
-                });
-            }
+    if let Some(alt) = &block.alternate
+        && let TemplateNode::IfBlock(alt_block) = alt.as_ref()
+    {
+        let else_anchor = legacy_lastindexof_open_brace(source, block_effective_end);
+        let else_start = alt_block
+            .consequent
+            .nodes
+            .first()
+            .map(node_span_start)
+            .unwrap_or(else_anchor);
+        if alt_block.test.is_empty() && !alt_block.elseif {
+            // {:else} block
+            let (else_children, _) = serialize_filtered_children_ctx(
+                &alt_block.consequent.nodes,
+                source,
+                alt_block.span.end,
+                in_svelte_head,
+            );
+            obj["else"] = json!({
+                "type": "ElseBlock",
+                "start": else_start,
+                "end": else_anchor,
+                "children": else_children
+            });
+        } else {
+            // Nested {:else if ...}
+            let inner = serialize_elseif_block(alt_block, source, outer_end, in_svelte_head);
+            obj["else"] = json!({
+                "type": "ElseBlock",
+                "start": else_start,
+                "end": else_anchor,
+                "children": [inner]
+            });
         }
     }
 
     obj
 }
 
-fn serialize_attribute_legacy(attr: &Attribute, meta: &AttributeMeta, source: &str) -> Value {
+fn serialize_attribute_legacy(
+    attr: &Attribute,
+    meta: &AttributeMeta,
+    source: &Source<'_>,
+) -> Value {
     match attr {
         Attribute::NormalAttribute { name, value, span } => {
             // Check for shorthand attribute: {name}
@@ -4990,7 +4672,7 @@ fn serialize_attribute_legacy(attr: &Attribute, meta: &AttributeMeta, source: &s
 fn serialize_attr_value_legacy(
     value: &AttributeValue,
     meta: &AttributeMeta,
-    source: &str,
+    source: &Source<'_>,
 ) -> Value {
     match value {
         AttributeValue::True => json!(true),
@@ -5044,5 +4726,226 @@ fn serialize_attr_value_legacy(
                 .collect();
             Value::Array(values)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serializes_typescript_expressions() {
+        let source = "<script lang=\"ts\">let a;</script>{a!.b}{a as string}{/* note */ a!}";
+        let alloc = oxc::allocator::Allocator::default();
+        let parsed = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&parsed.ast, source);
+        let nodes = &actual["fragment"]["nodes"];
+        assert_eq!(nodes[0]["expression"]["type"], "MemberExpression");
+        assert_eq!(
+            nodes[0]["expression"]["object"]["type"],
+            "TSNonNullExpression"
+        );
+        assert_eq!(nodes[1]["expression"]["type"], "TSAsExpression");
+        assert_eq!(
+            nodes[1]["expression"]["typeAnnotation"]["type"],
+            "TSStringKeyword"
+        );
+        assert_eq!(nodes[2]["expression"]["type"], "TSNonNullExpression");
+    }
+
+    #[test]
+    fn top_level_script_braced_attribute_value_stays_static_text() {
+        let source = "<script lang={ts}>\n</script>";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+
+        let value = &actual["instance"]["attributes"][0]["value"][0];
+        assert_eq!(value["type"], "Text");
+        assert_eq!(value["raw"], "{ts}");
+        assert_eq!(value["data"], "{ts}");
+    }
+
+    #[test]
+    fn each_context_and_key_offsets_come_from_header_spans() {
+        let source = r#"{#each labels.includes(" as ") as label (label.id)}{/each}"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+        let each = &actual["fragment"]["nodes"][0];
+
+        let context_start = source.rfind("as label").unwrap() + "as ".len();
+        let key_start = source.rfind("(label.id)").unwrap() + 1;
+        assert_eq!(each["context"]["start"], context_start as u32);
+        assert_eq!(each["key"]["start"], key_start as u32);
+    }
+
+    #[test]
+    fn modern_each_block_serializes_fallback_fragment() {
+        let source = "{#each items as item}<p>{item}</p>{:else}<p>empty</p>{/each}";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+        let fallback = &actual["fragment"]["nodes"][0]["fallback"];
+
+        assert_eq!(fallback["type"], "Fragment");
+        assert_eq!(fallback["nodes"][0]["type"], "RegularElement");
+        assert_eq!(fallback["nodes"][0]["start"], 41);
+    }
+
+    #[test]
+    fn head_title_uses_dedicated_modern_and_legacy_types() {
+        let source = "<svelte:head>{#if show}<title>Hello</title>{/if}</svelte:head>";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+
+        let modern = to_modern_json(&result.ast, source);
+        let modern_title =
+            &modern["fragment"]["nodes"][0]["fragment"]["nodes"][0]["consequent"]["nodes"][0];
+        assert_eq!(modern_title["type"], "TitleElement");
+
+        let legacy = to_legacy_json(&result.ast, source);
+        let legacy_title = &legacy["html"]["children"][0]["children"][0]["children"][0];
+        assert_eq!(legacy_title["type"], "Title");
+    }
+
+    #[test]
+    fn await_shorthand_binding_offset_ignores_keyword_inside_expression() {
+        let source = r#"{#await message.includes(" then ") then message}{/await}"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+        let await_block = &actual["fragment"]["nodes"][0];
+
+        let binding_start = source.rfind("then message").unwrap() + "then ".len();
+        assert_eq!(await_block["value"]["start"], binding_start as u32);
+    }
+
+    #[test]
+    fn legacy_await_catch_before_then_spans_follow_svelte_adapter() {
+        let source = "{#await p}<p>pending</p>{:catch e}<p>err</p>{:then v}<p>ok</p>{/await}";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_legacy_json(&result.ast, source);
+        let await_block = &actual["html"]["children"][0];
+
+        assert_eq!(await_block["then"]["start"], 24);
+        assert_eq!(await_block["then"]["end"], 62);
+        assert_eq!(await_block["catch"]["start"], 62);
+        assert_eq!(await_block["catch"]["end"], 44);
+    }
+
+    #[test]
+    fn legacy_await_empty_then_before_catch_uses_previous_clause_end() {
+        let source = "{#await p}<p>pending</p>{:then v}{:catch e}<p>err</p>{/await}";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_legacy_json(&result.ast, source);
+        let await_block = &actual["html"]["children"][0];
+
+        assert_eq!(await_block["then"]["start"], 24);
+        assert_eq!(await_block["then"]["end"], 10);
+        assert_eq!(await_block["catch"]["start"], 10);
+    }
+
+    #[test]
+    fn concat_attribute_value_offsets_skip_spaces_after_equal() {
+        let source = r#"<div class = "x{foo}y"></div>"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+        let value = &actual["fragment"]["nodes"][0]["attributes"][0]["value"];
+
+        assert_eq!(value[0]["start"], 14);
+        assert_eq!(value[1]["type"], "ExpressionTag");
+        assert_eq!(value[1]["start"], 15);
+        assert_eq!(value[1]["expression"]["start"], 16);
+        assert_eq!(value[2]["start"], 20);
+    }
+
+    #[test]
+    fn html_comment_markers_inside_earlier_script_are_not_script_leading_comments() {
+        let source = r#"<script module>
+const marker = "<!--not html-->";
+</script>
+<script>
+let value;
+</script>"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+
+        assert!(actual["instance"]["content"]["leadingComments"].is_null());
+    }
+
+    #[test]
+    fn script_leading_html_comment_does_not_cross_prior_script() {
+        let source = r#"<!--module only-->
+<script module>
+export const value = 1;
+</script>
+<script>
+let value = 2;
+</script>"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+
+        assert_eq!(
+            actual["module"]["content"]["leadingComments"][0]["value"],
+            "module only"
+        );
+        assert!(actual["instance"]["content"]["leadingComments"].is_null());
+    }
+
+    #[test]
+    fn nested_html_comment_before_script_is_not_script_leading_comment() {
+        let source = r#"<div><!--nested--></div>
+<script>
+let value;
+</script>"#;
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+
+        assert!(actual["instance"]["content"]["leadingComments"].is_null());
+    }
+
+    #[test]
+    fn debug_tag_serializes_identifier_locations() {
+        let source = "{@debug value, other}";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let actual = to_modern_json(&result.ast, source);
+        let identifiers = &actual["fragment"]["nodes"][0]["identifiers"];
+
+        assert_eq!(identifiers[0]["name"], "value");
+        assert_eq!(identifiers[0]["start"], 8);
+        assert_eq!(identifiers[0]["end"], 13);
+        assert_eq!(identifiers[1]["name"], "other");
+        assert_eq!(identifiers[1]["start"], 15);
+        assert_eq!(identifiers[1]["end"], 20);
+    }
+
+    #[test]
+    fn const_tag_serializes_estree_declaration() {
+        let source = "{@const foo = bar}";
+        let alloc = oxc::allocator::Allocator::default();
+        let result = crate::parser::parse(source, &alloc);
+        let modern = to_modern_json(&result.ast, source);
+        let legacy = to_legacy_json(&result.ast, source);
+
+        assert_eq!(
+            modern["fragment"]["nodes"][0]["declaration"]["type"],
+            "VariableDeclaration"
+        );
+        assert_eq!(
+            modern["fragment"]["nodes"][0]["declaration"]["declarations"][0]["id"]["start"],
+            8
+        );
+        assert_eq!(
+            legacy["html"]["children"][0]["expression"]["type"],
+            "AssignmentExpression"
+        );
     }
 }

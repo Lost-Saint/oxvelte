@@ -2,6 +2,7 @@
 //! 🔧 Fixable
 
 use crate::ast::{Attribute, DirectiveKind, TemplateNode};
+use crate::line_index::LineIndex;
 use crate::linter::{Fix, LintContext, Rule, walk_template_nodes};
 use crate::parser::template::parse_tag_attributes;
 
@@ -38,21 +39,8 @@ impl Rule for MaxAttributesPerLine {
 
         let source = ctx.source;
         let ast = ctx.ast;
-        let line_starts: Vec<usize> = std::iter::once(0)
-            .chain(
-                source
-                    .bytes()
-                    .enumerate()
-                    .filter(|(_, b)| *b == b'\n')
-                    .map(|(i, _)| i + 1),
-            )
-            .collect();
-
-        let offset_to_line = |offset: usize| -> usize {
-            line_starts
-                .partition_point(|&start| start <= offset)
-                .saturating_sub(1)
-        };
+        let lines = LineIndex::new(source);
+        let offset_to_line = |offset: usize| lines.line(offset);
 
         let mut check_tag = |attrs: &[Attribute], start: u32, end: u32| {
             if attrs.is_empty() {
@@ -157,12 +145,9 @@ where
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (index, attr) in attrs.iter().enumerate() {
         let start_line = offset_to_line(attr_span(attr).start as usize);
-        let same = groups
-            .last()
-            .and_then(|g| g.first())
-            .map_or(false, |&first| {
-                offset_to_line(attr_span(&attrs[first]).end as usize) == start_line
-            });
+        let same = groups.last().and_then(|g| g.first()).is_some_and(|&first| {
+            offset_to_line(attr_span(&attrs[first]).end as usize) == start_line
+        });
         if same {
             groups.last_mut().unwrap().push(index);
         } else {
