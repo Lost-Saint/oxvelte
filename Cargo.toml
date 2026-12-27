@@ -1,8 +1,8 @@
 [package]
 name = "svelint"
 version = "0.3.0"
-edition = "2021"
-rust-version = "1.98"
+edition = "2024"
+rust-version = "1.101"
 license = "MIT"
 description = "A fast Svelte linter written in Rust — drop-in replacement for eslint-plugin-svelte, 4-25x faster"
 repository = "https://github.com/Lost-Saint/svelint"
@@ -34,10 +34,10 @@ rustc-hash = "2"
 rayon = "1"
 atty = "0.2"
 regex = "1"
-boa_engine = { version = "0.20", optional = true }
-selectors = "0.37.0"
+boa_engine = { version = "0.22", optional = true }
+selectors = "0.44"
 precomputed-hash = "0.1.1"
-cssparser = "0.36"
+cssparser = "0.38"
 
 [dev-dependencies]
 insta = { version = "1", features = ["json"] }
