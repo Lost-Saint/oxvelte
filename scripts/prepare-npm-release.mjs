@@ -41,7 +41,7 @@ switch (operation) {
     chmodSync(nativePath, 0o755);
     copyFileSync("THIRD_PARTY_NOTICES", join(nativeDir, "THIRD_PARTY_NOTICES"));
     writeFileSync(join(nativeDir, "package.json"), JSON.stringify({
-      name: `@svelint/cli-${platform}`, version, description, license, repository,
+      name: `@lost-saint/svelint-${platform}`, version, description, license, repository,
       os: [os], cpu: [cpu], libc: libc && [libc],
       files: [filename, "THIRD_PARTY_NOTICES"],
     }, null, 2));
@@ -58,7 +58,7 @@ switch (operation) {
       engines: { node: ">=18" },
       files: ["svelint.cjs", "platforms.cjs", "CHANGELOG.md"],
       optionalDependencies: Object.fromEntries(Object.keys(platforms).map((key) => [
-        `@svelint/cli-${key}`, version,
+        `@lost-saint/svelint-${key}`, version,
       ])),
     }, null, 2));
     break;

@@ -14,9 +14,9 @@ If publishing fails partway through, rerun the failed jobs in the same workflow 
 
 ## Set up the first npm release
 
-1. Create or claim the `@svelint` npm scope. Merge the first release PR and run **npm release** from main with publishing unchecked.
+1. Merge the first release PR and run **npm release** from main with publishing unchecked.
 2. Download and extract all five workflow artifacts into `dist/artifacts`, keeping the artifact names as subdirectories (for example, `dist/artifacts/linux-x64/`). Check out the exact commit used to build them. With an authenticated npm CLI and publish access to the scope and the unscoped `svelint` name, run `node scripts/publish-npm-release.mjs dist/artifacts`. This publishes the initial packages so their npm settings are available.
-3. On npm, configure a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/) on `svelint` and each of the five `@svelint/cli-*` packages. Use this repository and the workflow filename `npm-release.yml`. Enable direct publishing. Future releases use the workflow’s OIDC identity.
+3. On npm, configure a [GitHub Actions trusted publisher](https://docs.npmjs.com/trusted-publishers/) on `svelint` and each of the five `@lost-saint/svelint-*` packages. Use this repository and the workflow filename `npm-release.yml`. Enable direct publishing. Future releases use the workflow’s OIDC identity.
 4. Create the initial GitHub release from the same commit, using the matching changelog entry and the tested `.tar.gz` archives. Future workflow publications create this release automatically.
 
 Bun manages contributor dependencies and Changesets. CI uses the official npm CLI for registry publishing and OIDC authentication.
