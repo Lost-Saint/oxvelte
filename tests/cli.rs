@@ -64,7 +64,7 @@ fn config_accepts_the_legacy_filename_and_prefers_the_new_name() {
     let config = r#"{ "rules": { "svelte/button-has-type": "error" } }"#;
     let project = Project::new(
         "legacy-config",
-        &[("A.svelte", BUTTON), ("oxvelte.config.json", config)],
+        &[("A.svelte", BUTTON), ("svelint.config.json", config)],
     );
     assert_eq!(
         rules(&project.lint(&["--json"])),
@@ -153,7 +153,7 @@ fn directive_comments_suppress_rules() {
         ),
         (
             "legacy-next-line",
-            "<!-- oxvelte-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
+            "<!-- svelint-disable-next-line svelte/no-at-html-tags -->\n{@html x}\n",
         ),
         (
             "described",

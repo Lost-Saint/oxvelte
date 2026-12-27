@@ -997,10 +997,7 @@ fn parse_directives(source: &str) -> Vec<Directive> {
     for (line_idx, line) in source.lines().enumerate() {
         let trimmed = line.trim();
         let trimmed_start = line_start + (line.len() - line.trim_start().len());
-        let trimmed_span = Span::new(
-            trimmed_start as u32,
-            (trimmed_start + trimmed.len()) as u32,
-        );
+        let trimmed_span = Span::new(trimmed_start as u32, (trimmed_start + trimmed.len()) as u32);
 
         let whole_line =
             extract_html_comment(trimmed).or_else(|| extract_js_block_comment(trimmed));
@@ -1035,7 +1032,7 @@ fn parse_directive_comment(
         return;
     }
 
-    let Some(rest) = ["eslint", "oxlint", "svelint", "oxvelte"]
+    let Some(rest) = ["eslint", "oxlint", "svelint", "svelint"]
         .iter()
         .find_map(|tool| comment.strip_prefix(tool))
     else {

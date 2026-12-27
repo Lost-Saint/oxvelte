@@ -65,7 +65,7 @@ impl SvelintConfig {
         let Some(path) = start_dir
             .ancestors()
             .flat_map(|dir| {
-                ["svelint.config.json", "oxvelte.config.json"].map(|filename| dir.join(filename))
+                ["svelint.config.json", "svelint.config.json"].map(|filename| dir.join(filename))
             })
             .find(|path| path.is_file())
         else {

@@ -220,7 +220,7 @@ Create `svelint.config.json` in your project root:
 
 **Settings** configure framework-specific behavior. The `svelte.kit.files.routes` setting tells SvelteKit-aware rules where your route files live.
 
-Existing `oxvelte.config.json` files and `oxvelte-disable` comments still work. When both config files exist in the same directory, Svelint uses `svelint.config.json`.
+Existing `svelint.config.json` files and `svelint-disable` comments still work. When both config files exist in the same directory, Svelint uses `svelint.config.json`.
 
 Without a config file, svelint runs the **recommended** ruleset (same as eslint-plugin-svelte's `flat/recommended`). A config file adds to it: turn on more rules with a severity, or turn recommended ones `"off"`. A config file that can't be parsed is an error.
 
