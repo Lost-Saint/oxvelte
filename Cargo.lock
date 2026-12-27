@@ -2188,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "svelint"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "boa_engine",
  "clap",
