@@ -12,8 +12,8 @@ for manager in npm bun; do
   (
     cd "$scratch/$manager"
     printf '{"private":true}\n' > package.json
-    "$manager" install --ignore-scripts "$artifacts/lost-saint-svelint-$version.tgz" \
-      "$artifacts/lost-saint-svelint-$platform-$version.tgz"
+    "$manager" install --ignore-scripts "$artifacts/svelint-cli-$version.tgz" \
+      "$artifacts/svelint-cli-$platform-$version.tgz"
     if [[ "$manager" == npm ]]; then
       cli=(npm exec --offline -- svelint)
     else

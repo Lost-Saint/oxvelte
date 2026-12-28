@@ -3,7 +3,7 @@ const { spawnSync } = require("node:child_process");
 const { constants } = require("node:os");
 
 const platform = `${process.platform}-${process.arch}`;
-const packageName = `@lost-saint/svelint-${platform}`;
+const packageName = `@svelint/cli-${platform}`;
 
 if (!Object.hasOwn(require("./platforms.cjs"), platform)
     || (process.platform === "linux" && !process.report.getReport().header.glibcVersionRuntime)) {

@@ -16,9 +16,9 @@ A native Svelte linter written in Rust. It checks component templates, reactivit
 Install the prebuilt CLI as a development dependency:
 
 ```bash
-bun add -d @lost-saint/svelint
+bun add -d @svelint/cli
 # or
-npm install -D @lost-saint/svelint
+npm install -D @svelint/cli
 ```
 
 Use `bunx svelint lint src/`, `npx svelint lint src/`, or `svelint lint src/` in a package script.
@@ -56,9 +56,9 @@ oxlint can lint the JavaScript/TypeScript inside `.svelte` `<script>` blocks, bu
 Once Svelint is available on npm, install both tools as development dependencies:
 
 ```bash
-bun add -d oxlint @lost-saint/svelint
+bun add -d oxlint @svelint/cli
 # or
-npm install -D oxlint @lost-saint/svelint
+npm install -D oxlint @svelint/cli
 ```
 
 Add a lint script to `package.json`:

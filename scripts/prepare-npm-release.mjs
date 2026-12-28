@@ -40,14 +40,14 @@ switch (operation) {
     copyFileSync(binaryPath, nativePath);
     chmodSync(nativePath, 0o755);
     copyFileSync("THIRD_PARTY_NOTICES", join(nativeDir, "THIRD_PARTY_NOTICES"));
-    writeFileSync(join(nativeDir, "README.md"), `# @lost-saint/svelint-${platform}
+    writeFileSync(join(nativeDir, "README.md"), `# @svelint/cli-${platform}
 
 The ${platform} executable for [svelint](https://github.com/Lost-Saint/svelint), a fast Svelte linter.
 
-Install [\`@lost-saint/svelint\`](https://www.npmjs.com/package/@lost-saint/svelint) instead. It brings in this package on the systems that need it.
+Install [\`@svelint/cli\`](https://www.npmjs.com/package/@svelint/cli) instead. It brings in this package on the systems that need it.
 `);
     writeFileSync(join(nativeDir, "package.json"), JSON.stringify({
-      name: `@lost-saint/svelint-${platform}`, version, description, license, repository,
+      name: `@svelint/cli-${platform}`, version, description, license, repository,
       os: [os], cpu: [cpu], libc: libc && [libc],
       files: [filename, "THIRD_PARTY_NOTICES"],
     }, null, 2));
@@ -64,7 +64,7 @@ Install [\`@lost-saint/svelint\`](https://www.npmjs.com/package/@lost-saint/svel
       engines: { node: ">=18" },
       files: ["svelint.cjs", "platforms.cjs", "CHANGELOG.md"],
       optionalDependencies: Object.fromEntries(Object.keys(platforms).map((key) => [
-        `@lost-saint/svelint-${key}`, version,
+        `@svelint/cli-${key}`, version,
       ])),
     }, null, 2));
     break;

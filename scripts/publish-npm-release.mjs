@@ -8,12 +8,12 @@ const [artifactDir] = process.argv.slice(2);
 const { version } = JSON.parse(readFileSync("npm/package.json", "utf8"));
 const registry = "https://registry.npmjs.org";
 const packages = Object.keys(platforms).map((platform) => ({
-  name: `@lost-saint/svelint-${platform}`,
-  path: join(artifactDir, platform, `lost-saint-svelint-${platform}-${version}.tgz`),
+  name: `@svelint/cli-${platform}`,
+  path: join(artifactDir, platform, `svelint-cli-${platform}-${version}.tgz`),
 }));
 packages.push({
-  name: "@lost-saint/svelint",
-  path: join(artifactDir, "linux-x64", `lost-saint-svelint-${version}.tgz`),
+  name: "@svelint/cli",
+  path: join(artifactDir, "linux-x64", `svelint-cli-${version}.tgz`),
 });
 
 const artifacts = packages.map(({ name, path }) => ({
