@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "svelint",
+      "name": "@lost-saint/svelint",
       "devDependencies": {
         "@changesets/cli": "2.31.1",
       },

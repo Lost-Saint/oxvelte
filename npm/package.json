@@ -1,5 +1,5 @@
 {
-  "name": "svelint",
+  "name": "@lost-saint/svelint",
   "version": "0.4.0",
   "private": true,
   "description": "A fast Svelte linter written in Rust",

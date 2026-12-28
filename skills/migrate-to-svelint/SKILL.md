@@ -51,7 +51,7 @@ ESLint for non-Svelte rules, or pause before fully replacing ESLint.
 Outcome:
 - Keep ESLint for JS/TS/general rules.
 - Remove only Svelte-specific ESLint pieces.
-- Add or keep `svelint`.
+- Add or keep `svelint` (`@lost-saint/svelint` on npm).
 - Keep non-Svelte ESLint dependencies and config.
 
 ### Mode B: Full oxlint + svelint migration
